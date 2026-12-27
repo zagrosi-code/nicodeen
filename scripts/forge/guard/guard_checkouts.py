@@ -34,6 +34,7 @@ NAMED = 3  # Files, and checkouts, that a reason names.
 COMPARED = 1 << 26  # Bytes: a larger file isn't read to see whether the project has it too.
 _FILES, _WHOLE = frozenset({"files"}), frozenset({"files", "commits"})  # What of a checkout goes.
 _CLUTTER = frozenset({".DS_Store", "Thumbs.db"})
+_BY_HAND = re.compile(r"commit|am: |rebase \(continue\)")  # In the reflog. Git makes the others alone, such as a clean merge.
 
 
 class _Looks:
@@ -151,8 +152,8 @@ class _Looks:
     def _loose_commits(self, path: str) -> str:
         """The commits made in a linked worktree that no branch or tag has. The others stay in the repository."""
         lost = self._count(path, "HEAD", "--not", "--glob=refs/*")
-        made = lost and any(line.startswith("commit") for line in git_lines(
-            self.ask(path, "-c", "log.showSignature=false", "log", "-g", "--format=%gs", "HEAD")))
+        made = lost and any(map(_BY_HAND.match, git_lines(
+            self.ask(path, "-c", "log.showSignature=false", "log", "-g", "--format=%gs", "HEAD"))))
         return f"{runtime('core.wording').plural(lost, 'commit')} on no branch" if made else ""
 
     def _commits(self, path: str) -> str:

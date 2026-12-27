@@ -6,7 +6,7 @@ It never gives full protection:
   ([openai/codex#23411](https://github.com/openai/codex/issues/23411)), and input sent to a running command with
   `write_stdin` goes unchecked. Codex sends `apply_patch` to PreToolUse only from 0.123
   ([openai/codex#16732](https://github.com/openai/codex/issues/16732)). Both hosts let a call through when they
-  can't start `python3` at all or the hook runs past its 30 seconds.
+  can't start `python3` or the hook runs past its 30 seconds.
 - **Code it can't read.** It doesn't follow what scripts, interpreters (`python -c`, `node -e`), MCP tools,
   `su -c`, `docker run` or output piped into a shell, as in `curl … | sh`, do. There it judges only text naming
   the config, a settings file, `hooks uninstall` or `hooks install --guardrails`, so a `gh pr create --body` naming one is denied; use
@@ -16,8 +16,9 @@ It never gives full protection:
 - **Work in other checkouts.** It asks Git for up to 8 seconds a call, and lets through what it can't tell: names only
   the shell knows, `find` by age or size, filters of `rsync` or `Remove-Item`, changes in submodules, repositories whose
   own settings name filters, as git-crypt does, or that lie deeper than one folder below what goes. Part of a checkout,
-  `git -C NAME reset --hard`, tagged commits and a clean repository without a remote in its first hour pass too. It
-  doesn't read a check in the command itself, such as `git diff --quiet && rm -rf NAME`.
+  `git -C NAME reset --hard`, commits Git made alone, such as a clean merge, tagged ones and a clean repository without a
+  remote in its first hour pass too. It doesn't read a check in the command itself, such as
+  `git diff --quiet && rm -rf NAME`.
 - **Secrets under other names.** `source .env && env` prints secrets, and copies made by
   unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
   secret, such as `~/.ssh`. Of programs that send files, it reads only curl, wget, the web cmdlets, `scp` and `rsync`, so
@@ -33,8 +34,8 @@ It never gives full protection:
 - **Values only the shell knows.** A path built as the command runs is unknown, and so is a folder after a
   skipped branch, a failed `cd`, a `..` past a link or a `source`d file. Deletes, commits and reads of a relative
   path that may hold secrets, such as `config.json`, are denied when they depend on one, and so is Git that commits,
-  pushes or discards changes after a `source`d file or `eval`: run it in a separate call. What a function or script is
-  given as arguments is unknown too. But `eval "$X"` and `bash -c "$X"` themselves pass unread, and paths are judged as they stand
+  pushes or discards changes after a `source`d file or `eval`: run it in a separate call. A function's or script's
+  arguments are unknown too. But `eval "$X"` and `bash -c "$X"` themselves pass unread, and paths are judged as they stand
   when the call starts. `secret-read` and `guard-tamper` deny an unknown value only when the command names a secret file, the
   config or a settings file, or runs `hooks` followed by a word only the shell knows. The activate script of a
   virtual environment that exists, as in `source .venv/bin/activate`, is safe.
@@ -64,4 +65,4 @@ It never gives full protection:
   ([anthropics/claude-code#17088](https://github.com/anthropics/claude-code/issues/17088)); the answer still
   holds.
 - Each matched call takes about 0.2 seconds.
-- Users, not agents, run `hooks uninstall` and `hooks install --guardrails`; the guard denies agents that try.
+- Only users run `hooks uninstall` and `hooks install --guardrails`; the guard denies agents.

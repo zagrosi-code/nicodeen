@@ -135,6 +135,16 @@ def _state(folder: Path, state: str) -> None:
         git(folder, "checkout", "-q", "--detach")
         git(folder, "branch", "-qD", "done")
         shutil.rmtree(Path(git(folder, "rev-parse", "--absolute-git-dir").strip(), "logs"))
+    elif state in ("a merge that Git made alone", "a patch from elsewhere"):
+        project = folder.parents[2]
+        commit(project, "one.md")
+        git(project, "checkout", "-q", "-b", "other", "HEAD~1")
+        commit(project, "two.md")
+        git(folder, "checkout", "-q", "--detach", "other")
+        if state == "a patch from elsewhere":
+            (project.parent / "one.patch").write_bytes(git(project, "format-patch", "-1", "--stdout", "main").encode())
+        git(folder, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false",
+            *(["merge", "-q", "--no-edit", "main"] if "merge" in state else ["am", "-q", str(project.parent / "one.patch")]))
     elif state == "ignored files":
         (folder / "build").mkdir()
         (folder / "build/app.js").write_text("x\n", encoding="utf-8")
@@ -148,8 +158,8 @@ def _state(folder: Path, state: str) -> None:
 
 @pytest.mark.parametrize("state, said", [
     ("staged", "1 changed file (new.py)"), ("in a new folder", "1 new file (notes/a.md)"), ("a commit on no branch", "1 commit on no branch"),
-    ("a commit on another branch", None), ("somebody else's commit", None), ("ignored files", None), ("what tools leave", None),
-    ("files gone", None),
+    ("a commit on another branch", None), ("somebody else's commit", None), ("a merge that Git made alone", None),
+    ("a patch from elsewhere", "1 commit on no branch"), ("ignored files", None), ("what tools leave", None), ("files gone", None),
 ])
 def test_only_what_would_be_lost_counts_as_work(guard, worktrees, state, said):
     _state(worktrees / WORK / "done", state)
@@ -158,7 +168,7 @@ def test_only_what_would_be_lost_counts_as_work(guard, worktrees, state, said):
         assert text is None if said is None else f"saved nowhere else: {said}. To allow: " in (text or ""), command
     # Without --force Git keeps changed files itself, but not commits that no branch has. `*` leaves .git, and so the commits.
     text = judge(guard, worktrees, f"git worktree remove {WORK}/done")
-    assert text is None if state != "a commit on no branch" else (
+    assert text is None if said != "1 commit on no branch" else (
         "To allow: save it first in a call of its own: give its commits a branch there, with git switch -c NAME; otherwise" in (text or ""))
     assert (judge(guard, worktrees, f"rm -rf {WORK}/done/*") is None) == (said is None or "file" not in said)
 
