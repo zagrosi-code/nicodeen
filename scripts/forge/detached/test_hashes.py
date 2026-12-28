@@ -219,7 +219,7 @@ TEST_MANIFEST = {
     "test_parallel_ownership.py": "bf068ec0bca1449293e59c892e37da82549edb574fc5089c8369b1b18f9f330d",
     "test_parallel_prove.py": "6b571f06fcc9f6eb36706e220ed3f495fe18892ac094c5e028d766f47bed5ac4",
     "test_parallel_run.py": "754503591be5dca900cfd39bcebf36e2190b209a57c8027221b2df83b2b04bf2",
-    "test_parallel_steering.py": "813534cca8b3c2b1c91eec187773a0ef6d73ec38aa65d7a9bab38b3d54f1bef9",
+    "test_parallel_steering.py": "78adac24828ff9bf5f9e614b33ad822732c1fb59ea59662b6eb29ed78cf82b3b",
     "test_parallel_workers.py": "9d592d7844412e3bec57aad26b94992011caf7d67ff506229855207a7ba9951f",
     "test_parsed_plan_reuse.py": "22e46722adf88a2f0aa9e282c2bd9ed74abe241259d205ff725443adaff7a535",
     "test_past_changes.py": "3b5eda8a01730ebb34e732d7b24e02275337320fbeaf3c09edf1ad2a58d32ed5",

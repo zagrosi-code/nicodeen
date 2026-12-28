@@ -85,9 +85,14 @@ def test_a_conversation_outlives_a_limit(runtime, hosts, tmp_path):
         assert decision["section"] == ONE and "at a limit" in decision["says"]
         # A new run leaves stopped workers alone while a peer is busy. Resume this conversation explicitly.
         do(runtime, decision["ways"]["go on"])
-    finally:
         (hosts.folder / "go").touch()
-    report = build(runtime, repo)
+        report = build(runtime, repo)
+    except BaseException as failure:
+        try:
+            parallel(runtime, repo, "stop")
+        except Exception as cleanup:
+            failure.add_note(f"Could not stop the test workers: {cleanup}")
+        raise
     first, second, third = hosts.log(ONE)
     assert [first["again"], second["again"], third["again"]] == [False, True, True] and second["args"][-2] == third["args"][-2]
     assert (report["sections"][0]["read"], report["sections"][0]["wrote"]) == (2000, 100), "two of its turns came to an end"
