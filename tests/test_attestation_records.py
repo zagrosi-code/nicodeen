@@ -23,6 +23,19 @@ SCHEMAS = ROOT / "scripts/forge/schemas"
 SCHEMA = SCHEMAS / "forge-evidence-v2.schema.json"
 
 
+@pytest.mark.parametrize("redirect", ["GIT_CONFIG", "GIT_DIR"])
+def test_sandbox_setup_keeps_git_writes_in_its_own_repository(tmp_path, monkeypatch, redirect):
+    settings = tmp_path / "settings"
+    original = b"[user]\n\tname = Outside\n"
+    settings.write_bytes(original)
+    outside = tmp_path / "other.git"
+    with monkeypatch.context() as env:
+        env.setenv(redirect, str(settings if redirect == "GIT_CONFIG" else outside))
+        repo = new_repository(tmp_path / "repo")
+    assert settings.read_bytes() == original and not outside.exists()
+    assert [git(repo, "config", "--local", key) for key in ("maintenance.auto", "gc.auto")] == ["false", "0"]
+
+
 @pytest.fixture(scope="module")
 def runtime():
     return forge()

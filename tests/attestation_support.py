@@ -38,8 +38,15 @@ def run(runtime, *args: str) -> tuple[int, dict]:
     return code, json.loads(buffer.getvalue())
 
 
+def fixture_git_env() -> dict[str, str]:
+    """A hook can pass its own repository or config file to the test process."""
+    redirects = {"GIT_CONFIG", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"}
+    return {key: value for key, value in os.environ.items() if key not in redirects}
+
+
 def git(repo: Path, *args: str) -> str:
-    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+    result = subprocess.run(["git", *args], cwd=repo, env=fixture_git_env(), capture_output=True, text=True)
     assert result.returncode == 0, f"git {' '.join(args)} exited {result.returncode}: {result.stderr}"
     return result.stdout.strip()
 

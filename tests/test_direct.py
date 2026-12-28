@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from attestation_support import init_quiet_git, read_only_git
+from attestation_support import fixture_git_env, init_quiet_git, read_only_git
 from forge_test_helpers import ROOT
 from runtime_support import load_runtime
 from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
@@ -25,7 +25,7 @@ RULINGS = "Whole-change rulings: test-model: No findings."
 def git(root, *args):
     return subprocess.run(["git", "-c", "user.name=Forge", "-c", "user.email=forge@example.invalid",
                            "-c", "commit.gpgSign=false", *args], cwd=root, check=True, capture_output=True,
-                          text=True).stdout
+                          env=fixture_git_env(), text=True).stdout
 
 
 @pytest.fixture(scope="module")
