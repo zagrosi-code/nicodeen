@@ -12,6 +12,9 @@ import pytest
 
 from design_support import FORGE, LAPTOP, both, held, server, site  # noqa: F401
 
+# A full local run should share one held browser, just like the dedicated CI step.
+pytestmark = pytest.mark.xdist_group("page-clock")
+
 START = 1_800_000_000_000  # What the clock of the pages says as they open.
 # Two frames, red and blue, for ever.
 BLINK = bytes.fromhex("474946383961 0100 0100 80 00 00 ff0000 0000ff 21ff0b 4e45545343415045322e30 03 01 0000 00"
