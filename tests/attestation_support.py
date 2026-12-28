@@ -38,8 +38,15 @@ def run(runtime, *args: str) -> tuple[int, dict]:
     return code, json.loads(buffer.getvalue())
 
 
+def fixture_git_env() -> dict[str, str]:
+    """A hook can pass its own repository or config file to the test process."""
+    redirects = {"GIT_CONFIG", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"}
+    return {key: value for key, value in os.environ.items() if key not in redirects}
+
+
 def git(repo: Path, *args: str) -> str:
-    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+    result = subprocess.run(["git", *args], cwd=repo, env=fixture_git_env(), capture_output=True, text=True)
     assert result.returncode == 0, f"git {' '.join(args)} exited {result.returncode}: {result.stderr}"
     return result.stdout.strip()
 
@@ -52,6 +59,8 @@ def commit(repo: Path, message: str = "change") -> None:
 @contextmanager
 def read_only_git(repo: Path) -> Iterator[None]:
     """Keep Git's own folder as it is, as Codex's sandbox does."""
+    # Background maintenance can remove a lock between the directory walk and stat.
+    assert [git(repo, "config", "--local", key) for key in ("maintenance.auto", "gc.auto")] == ["false", "0"]
     modes = {path: path.stat().st_mode for path in (repo / ".git", *(repo / ".git").rglob("*"))}
     for path, mode in modes.items():
         path.chmod(mode & ~0o222)
@@ -62,13 +71,17 @@ def read_only_git(repo: Path) -> Iterator[None]:
             path.chmod(mode)
 
 
+def init_quiet_git(repo: Path) -> None:
+    """Keep background maintenance from changing .git while tests copy it or make it read-only."""
+    git(repo, "init", "-q")
+    git(repo, "config", "maintenance.auto", "false")
+    git(repo, "config", "gc.auto", "0")
+
+
 def new_repository(repo: Path, *, ignore: str = "") -> Path:
     """A Git work tree holding one source file and a compact single-section plan; `ignore` fills .gitignore."""
     repo.mkdir(parents=True)
-    git(repo, "init", "-q")
-    # Commits start detached maintenance whose locks and packs come and go while tests copy `.git`.
-    git(repo, "config", "maintenance.auto", "false")
-    git(repo, "config", "gc.auto", "0")
+    init_quiet_git(repo)
     git(repo, "config", "user.email", "nicodeen@example.test")
     git(repo, "config", "user.name", "nicodeen tests")
     git(repo, "config", "commit.gpgsign", "false")

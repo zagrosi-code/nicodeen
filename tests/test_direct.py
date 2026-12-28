@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from attestation_support import read_only_git
+from attestation_support import fixture_git_env, init_quiet_git, read_only_git
 from forge_test_helpers import ROOT
 from runtime_support import load_runtime
 from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
@@ -25,7 +25,7 @@ RULINGS = "Whole-change rulings: test-model: No findings."
 def git(root, *args):
     return subprocess.run(["git", "-c", "user.name=Forge", "-c", "user.email=forge@example.invalid",
                            "-c", "commit.gpgSign=false", *args], cwd=root, check=True, capture_output=True,
-                          text=True).stdout
+                          env=fixture_git_env(), text=True).stdout
 
 
 @pytest.fixture(scope="module")
@@ -48,7 +48,7 @@ def workspace(tmp_path):
     (root / "src/labels.py").write_text("def trim(value):\n    return value\n")
     (root / "README.md").write_text("# Labels\n")
     (root / ".gitignore").write_text("__pycache__/\n")
-    git(root, "init", "-q")
+    init_quiet_git(root)
     git(root, "add", "-A")
     git(root, "commit", "-qm", "Base")
     return root

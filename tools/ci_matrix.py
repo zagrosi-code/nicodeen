@@ -31,10 +31,11 @@ def matrix(event: str):
                     "portable-2 portable-3 portable-4 native posix platform junctions parallel-run parallel-steering",
                     "parallel runtime branches search", "shared-2 shared-4 aliases", "compare project", "compare-page shared-7",
                     "compare-screens portable-1")
+    # Overnight took nearly six minutes on a runner that hit 30. The three comparisons took ten together.
     for python in ("3.x", "3.11", "3.12"):
         yield from jobs("ubuntu", python, "shared-1 shared-2 shared-6 shared-7 team runtime platform undo finish questions",
-                        "shared-3 shared-4 aliases portable-2 portable-3 junctions native posix parallel parallel-run parallel-steering overnight",
-                        "shared-5 portable-1 portable-4 project branches checkouts search", "compare compare-page compare-screens")
+                        "shared-3 shared-4 aliases portable-2 portable-3 junctions native posix parallel parallel-run parallel-steering",
+                        "shared-5 portable-1 portable-4 project branches checkouts search", "compare compare-page compare-screens overnight")
 
 
 if __name__ == "__main__":

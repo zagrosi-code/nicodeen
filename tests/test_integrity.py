@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from attestation_support import read_only_git
+from attestation_support import fixture_git_env, init_quiet_git, read_only_git
 from forge_test_helpers import MANUAL_WAIVER, load_zagrosi_module
 from test_compact_plan import SECTION, make_plan
 from test_project_commands import BOUND_BY_PERMISSIONS
@@ -240,7 +240,8 @@ def test_parser_reads_hunk_content_by_count_and_unquotes_paths(forge):
 
 def git(path, *args):
     return subprocess.run(["git", "-C", str(path), "-c", "user.name=Forge", "-c", "user.email=forge@example.invalid",
-                           "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, timeout=30)
+                           "-c", "commit.gpgsign=false", *args], env=fixture_git_env(), check=True,
+                          capture_output=True, timeout=30)
 
 
 @pytest.fixture
@@ -252,7 +253,7 @@ def repo(tmp_path):
     (target / "tests/test_labels.py").write_text(
         "from src.labels import normalize\n\n\ndef test_trim_edges():\n    assert normalize(' Ada ') == 'Ada'\n")
     (target / ".gitignore").write_text("cache/\n")
-    git(target, "init", "-q")
+    init_quiet_git(target)
     git(target, "add", "-A")
     git(target, "commit", "-qm", "initial")
     return target
