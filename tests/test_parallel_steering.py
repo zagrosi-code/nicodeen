@@ -78,9 +78,21 @@ def test_an_agent_ends_when_its_section_is_recorded_here(runtime, hosts, tmp_pat
 def test_a_conversation_outlives_a_limit(runtime, hosts, tmp_path):
     """Codex ends a call at its limit without a word. What it built before that is still in the conversation, whose tokens count once."""
     repo = plan_repo(tmp_path, PAIR)
-    hosts.play(one=["lie", "limit", "build"])
-    build(runtime, repo, "--host", "codex", code=1)
-    report = build(runtime, repo)
+    hosts.play(one=["lie", "limit", "build"], two=["wait"])
+    try:
+        paused = build(runtime, repo, "--host", "codex", "--workers", "2", code=1)
+        decision, = paused["decide"]
+        assert decision["section"] == ONE and "at a limit" in decision["says"]
+        # A new run leaves stopped workers alone while a peer is busy. Resume this conversation explicitly.
+        do(runtime, decision["ways"]["go on"])
+        (hosts.folder / "go").touch()
+        report = build(runtime, repo)
+    except BaseException as failure:
+        try:
+            parallel(runtime, repo, "stop")
+        except Exception as cleanup:
+            failure.add_note(f"Could not stop the test workers: {cleanup}")
+        raise
     first, second, third = hosts.log(ONE)
     assert [first["again"], second["again"], third["again"]] == [False, True, True] and second["args"][-2] == third["args"][-2]
     assert (report["sections"][0]["read"], report["sections"][0]["wrote"]) == (2000, 100), "two of its turns came to an end"

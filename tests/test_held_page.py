@@ -4,10 +4,16 @@ from pathlib import Path
 import re
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+from urllib.request import ProxyHandler, build_opener
 
 import pytest
 
 from design_support import FORGE, LAPTOP, both, held, server, site  # noqa: F401
+
+# A full local run should share one held browser, just like the dedicated CI step.
+pytestmark = pytest.mark.xdist_group("page-clock")
 
 START = 1_800_000_000_000  # What the clock of the pages says as they open.
 # Two frames, red and blue, for ever.
@@ -200,11 +206,15 @@ def test_a_page_whose_server_hangs_up_on_it_is_opened_once_more(site, monkeypatc
 
 
 def test_what_a_page_asks_for_in_vain_was_lost_unless_its_state_is_offline(site, monkeypatch):
-    old, new = both("<aside>Menu</aside><p id=note>Up to date</p><script>addEventListener('offline', () => fetch('rows.json').catch(() => { note.textContent = '«No signal¦Kept here»'; }))</script>", "aside{width:«200¦240»px}")
-    assert site(old, new, offline=True) == (["aside “Menu”: width 200px → 240px, 200 → 240 px wide", "#note “Kept here”: “No signal” → “Kept here”"], [], [])
+    # A visitor asks for the rows after the connection drops. The browser can deliver its offline event later.
+    old, new = both("""<aside>Menu</aside><p id=note>Up to date</p>
+        <button onclick="fetch('rows.json').catch(() => { note.textContent = '«No signal¦Kept here»'; })">Refresh</button>""",
+        "aside{width:«200¦240»px}")
+    refresh = [{"click": "text=Refresh"}]
+    assert site(old, new, offline=True, do=refresh) == (["aside “Menu”: width 200px → 240px, 200 → 240 px wide", "#note “Kept here”: “No signal” → “Kept here”"], [], [])
     reach = FORGE.design_plan.reach
-    monkeypatch.setattr(FORGE.design_plan, "reach", lambda page, how: reach(page, {"offline": True}))  # The computer itself loses its network, whatever the state is.
-    assert site(old, new) == (["cannot be read in either version: /rows.json never arrived (net::ERR_INTERNET_DISCONNECTED)"], [], [])
+    monkeypatch.setattr(FORGE.design_plan, "reach", lambda page, how: reach(page, {**how, "offline": True}))  # The computer itself loses its network.
+    assert site(old, new, do=refresh) == (["cannot be read in either version: /rows.json never arrived (net::ERR_INTERNET_DISCONNECTED)"], [], [])
 
 
 SAIL = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='60'><rect width='200' height='60' fill='{}'/>{}</svg>"
@@ -213,8 +223,22 @@ WITHIN = {"token": "<!doctype html>@<p>Open", "folder": "<!doctype html><!--«ol
           "edged": "<!doctype html>@<p>Open", "other": "<!doctype html><p>«Open¦Closed»", "swapped": SAIL.format("«teal¦navy»", "")}
 
 
-@pytest.mark.parametrize("again", [True, False])  # Without the button nobody gets there a second time.
-def test_what_a_program_writes_anew_each_time_is_no_other_file(held, again):
+def test_a_lost_frame_gets_one_retry():
+    # A real browser can lose a frame on either attempt. Control both outcomes here.
+    browser, page = Mock(), SimpleNamespace(status=200, broken="")
+    lost = FORGE.browser.BrowserError("Lost frame")
+    look = Mock(side_effect=[lost, page])
+    assert FORGE.compare_screen._reach(browser, look, "/") is page
+    assert look.call_count == 2
+
+    look = Mock(side_effect=[lost, lost])
+    failure = FORGE.compare_screen._reach(browser, look, "/")
+    assert failure.failed and failure.reason == "Lost frame" and look.call_count == 2
+
+
+# Without the button nobody gets there again after a look that went well.
+@pytest.mark.parametrize(("again", "lost"), [(True, 0), (False, 0), (False, 1)])
+def test_what_a_program_writes_anew_each_time_is_no_other_file(held, monkeypatch, again, lost):
     count, frame, picture, edge = itertools.count(), "<iframe id={0} src={0} {1}></iframe>", "<img id={0} src={0} {1}>", "style='border:«0¦1px solid #888»'"
     body = "<!doctype html><style>*{margin:0}iframe,img{display:block;border:0;width:200px;height:60px;margin-bottom:40px}</style>" + "".join((
         "<p>«One¦Two»</p>", frame.format("token", ""), "<p>«One¦Two»</p>", frame.format("folder", ""), "<p>«One¦Two»</p>", picture.format("anew", ""), frame.format("hidden", "style=display:none"), frame.format("both", ""),
@@ -222,11 +246,26 @@ def test_what_a_program_writes_anew_each_time_is_no_other_file(held, again):
 
     def side(number):
         page, *rest = (re.sub("«(.*?)¦(.*?)»", rf"\{number}", text) for text in (body, *WITHIN.values()))
-        given, buttons = dict(zip(WITHIN, rest)), ["<button>Next</button>"] * (9 if again else 1)
-        return lambda path: page + (buttons.pop() if buttons else "") if path == "/" else given.get(path[1:], "").replace("@", f"<!--{next(count)}-->")
+        given = dict(zip(WITHIN, rest))
+        return lambda path: page + "<button>Next</button>" * (again or number not in seen) if path == "/" else given.get(path[1:], "").replace("@", f"<!--{next(count)}-->")
+
+    seen, look = set(), FORGE.compare_screen.visit
+
+    def visited(browser, address, **more):
+        found = look(browser, address, **more)
+        if not found.broken:
+            seen.add(1 if address == before else 2)
+        return found
+
+    monkeypatch.setattr(FORGE.compare_screen, "visit", visited)
 
     with server(side(1)) as before, server(side(2)) as now:
+        if lost:
+            # Fetch and discard the first response without a visit. Keep both browser attempts for real frames.
+            with build_opener(ProxyHandler({})).open(now, timeout=10) as response:
+                assert b"<button>Next</button>" in response.read()
         got = FORGE.compare_screen.compare(held, before, now, LAPTOP, {"do": [{"click": "text=Next"}]}, START, whole=True, served=True)
+    assert got.state == "changed", got.why
     edged, unknown = "border none → 1px solid #888888", "may show something else, which nobody could compare"
     told = {"#both": ["drawn differently"], "#other": [unknown, edged]}
     told |= {"#edged": [edged], "#swapped": ["another file under the same name", edged]} if again else {"#anew": [unknown], "#hidden": [unknown], "#edged": [unknown, edged], "#swapped": [unknown, edged]}
