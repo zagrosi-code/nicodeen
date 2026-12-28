@@ -351,6 +351,7 @@ def test_nothing_a_button_starts_is_written_whoever_would_send_it(browser, shop,
     assert asked == [] and dead == {"#dead": [1440]} and done["pressed"] == len(does) + 1, (asked, done, dead)
 
 
+@pytest.mark.xdist_group("page-clock")  # Keep the real clock away from simultaneous browser slowdown tests.
 def test_a_clock_hides_neither_a_dead_button_nor_one_that_draws(browser, tmp_path):
     path = tmp_path / "page.html"
     path.write_text("""<!doctype html><html lang=en><title>t</title><p id=line><b id=clock style="font-size:40px">--</b> <button id=dead>Export <i id=left>9</i></button></p><button id=draws>Draw</button><canvas id=board></canvas>

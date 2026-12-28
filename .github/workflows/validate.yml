@@ -128,9 +128,13 @@ jobs:
       - name: Check the page and servers of a comparison
         if: contains(matrix.suites, 'compare-page')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_compare_page.py tests/test_version_servers.py tests/test_compare_written.py tests/test_compare_room.py --durations=20 --durations-min=1
+      # The virtual clocks and deliberate CPU slowdown share a browser. Concurrent browsers can stall navigation.
+      - name: Check held pages in one browser
+        if: contains(matrix.suites, 'compare-screens')
+        run: python -m pytest -q tests/test_held_page.py --durations=20 --durations-min=1
       - name: Check how two screens are read
         if: contains(matrix.suites, 'compare-screens')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_held_page.py tests/test_compare_elements.py tests/test_scroll_driven.py --durations=20 --durations-min=1
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_compare_elements.py tests/test_scroll_driven.py --durations=20 --durations-min=1
       - name: Check portable shard 1
         if: contains(matrix.suites, 'portable-1')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_completion_contracts.py tests/test_prevention.py tests/test_mutation_plan.py tests/test_delivery_sync.py tests/test_controlled_trials.py tests/test_direct.py tests/test_direct_routing.py tests/test_direct_trials.py tests/test_evidence_discovery.py tests/test_implementation_phase_reuse.py tests/test_installation.py tests/test_lessons.py tests/test_lessons_store.py tests/test_mutable_state.py tests/test_name_migration.py tests/test_parsed_plan_reuse.py tests/test_plan_names.py tests/test_planning_contract.py tests/test_resume_context.py tests/test_state_first.py tests/test_trial_workspaces.py tests/test_workflow_providers.py tests/test_additional_hosts.py tests/test_antigravity_host.py tests/test_qwen_kimi_hosts.py tests/test_rules.py --durations=20 --durations-min=1

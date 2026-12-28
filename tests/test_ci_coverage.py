@@ -138,6 +138,15 @@ def test_matrix_drives_compatibility():
     assert "    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.checks.outputs.matrix) }}\n" in compatibility
 
 
+def test_held_pages_use_one_browser_at_a_time():
+    """The page clock and slowdown tests need an otherwise idle browser runner."""
+    module = "tests/test_held_page.py"
+    step, = (item for item in job_steps(job(WORKFLOW.read_text(), "compatibility")) if module in item)
+    command = step.split("run: ", 1)[1].strip()
+    assert pytest_selectors("Held pages", command, COMPATIBILITY_PREFIX) == [module]
+    assert "-n" not in shlex.split(command)
+
+
 def test_every_test_module_runs_once_on_each_platform():
     text = WORKFLOW.read_text()
     assert pytest_steps(job(text, "checks"), CHECKS_PREFIX) == {"Check CI coverage": (None, ["tests/test_ci_coverage.py"])}, (
