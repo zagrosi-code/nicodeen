@@ -18,6 +18,7 @@ from typing import Any
 
 from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
+from ..changes import path_kinds as _path_kinds
 from ..changes import provenance as _provenance
 from ..checks import run_counts as _run_counts
 from ..core import child_process as _child_process
@@ -31,7 +32,6 @@ from ..testing import mutation_stryker as _mutation_stryker
 from ..testing import project_copy as _project_copy
 from ..testing import sealed as _sealed
 from . import pr_ready as _pr_ready
-from . import pull_requests as _pull_requests
 from . import rehearsal as _rehearsal
 
 SHOWN = 20
@@ -46,7 +46,7 @@ IMPORTS = """import os, sys
 for finder in sys.meta_path:
     sys.path += map(os.path.dirname, getattr(sys.modules.get(getattr(finder, "__module__", "")), "MAPPING", {}).values())
 print(*sys.path, sep="\\n")"""
-PACKAGES = re.compile(_pull_requests.RISKS["dependencies"] + r"|(?:^|/)(?:package-lock\.json|[\w-]+\.lock|[\w-]+-lock\.yaml|go\.sum)$")
+PACKAGES = re.compile(_path_kinds.RISKS["dependencies"] + r"|(?:^|/)(?:package-lock\.json|[\w-]+\.lock|[\w-]+-lock\.yaml|go\.sum)$")
 
 
 def _start(root: Path, into: str, tips: dict[str, str]) -> str:
@@ -101,7 +101,7 @@ def _rewritten(checkout: Path, setup: dict[str, str], chain: list[str]) -> list[
         for change in _integrity.parse_diff(diff):
             gone = {number for hunk in change.hunks for number, text in hunk.removed if re.search(r"\w", text)}
             name = change.old_path or change.path
-            if len(gone) <= REWRITTEN or change.gitlink or _pr_ready.kind(name) == "generated":
+            if len(gone) <= REWRITTEN or change.gitlink or _path_kinds.kind(name) == "generated":
                 continue
             blamed = _read(checkout, setup, "blame", "-l", "-s", "-C", f"{chain[0]}..{chain[later - 1]}", "--", name).split("\n")
             owners = Counter(line.split(" ", 1)[0] for number, line in enumerate(blamed, 1) if number in gone)
@@ -117,17 +117,17 @@ def _leads(changes: list[list[dict[str, Any]]]) -> list[tuple[int, dict[str, Any
     found: list[tuple[int, dict[str, Any]]] = []
     code: dict[tuple[str, str], dict[int, str]] = {}
     for index, rows in enumerate(changes, 1):
-        size = sum(row["added"] + row["removed"] for row in rows if _pr_ready.kind(row["path"]) == "code")
+        size = sum(row["added"] + row["removed"] for row in rows if _path_kinds.kind(row["path"]) == "code")
         if not rows:
             found.append((index, {"kind": "empty", "text": "It changes nothing."}))
         if size > _pr_ready.LARGE:
             found.append((index, {"kind": "large", "lines": size, "text": f"{size:,} changed lines of code: split it again, or say where to look first."}))
         for row in rows:
             count = row["added"] + row["removed"]
-            if row["old"] and count > MOVED and _pr_ready.kind(row["path"]) in ("code", "tests"):
+            if row["old"] and count > MOVED and _path_kinds.kind(row["path"]) in ("code", "tests"):
                 found.append((index, {"kind": "moved-and-changed", "path": row["path"], "lines": count,
                                       "text": f"{row['old']} becomes {row['path']} and changes {count} lines: move it in a step of its own."}))
-            if _pr_ready.kind(row["path"]) == "code" and row["added"]:
+            if _path_kinds.kind(row["path"]) == "code" and row["added"]:
                 code.setdefault(_subject(row["path"]), {})[index] = row["path"]
         for row in rows:
             path, homes = row["path"], {}

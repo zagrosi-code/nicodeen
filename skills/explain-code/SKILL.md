@@ -34,13 +34,13 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
 1. **Settle what and for whom.** A change, a project, or one question such as "how does sign-in work?". Judge from the
    request how much code the reader wants to see. Ask only if you can't.
-2. **Gather the ground.** For a change, this lists the commits, the changed lines and what calls them:
+2. **Gather the ground.** For a change, this shows the changed lines, the riskiest files first, and what calls them:
 
    ```bash
-   python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty review-diff --target-dir "{target_dir}" --base main
+   python3 "{plugin_root}/scripts/zagrosi_skills.py" review-diff --target-dir "{target_dir}" --base main
    ```
 
-   For a pull request, add `--pr NUMBER --remote origin`. For a project, run `codebase-evidence --target-dir
+   Run its `next_command` for the next part. For a pull request, add `--pr NUMBER --remote origin`. For a project, run `codebase-evidence --target-dir
    "{target_dir}"`, then read the README, the entry points and the configuration. For a question,
    `where --target-dir "{target_dir}" WORDS` names the places to open first and tests about them.
 3. **Follow one real path from end to end:** what starts it, each step, and what it leaves behind, such as a saved row,

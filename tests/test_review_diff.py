@@ -50,7 +50,7 @@ def review(root, *args):
 def test_existing_diff_has_caller_evidence_and_a_verified_counterexample(project):
     original = git_out(project, "status", "--porcelain")
     result = review(project)
-    assert result["gaps"] and "labels.py:3" in result["page"]
+    assert result["gaps"] and result["findings"][0]["path"] == "labels.py" and result["findings"][0]["line"] == 3
     assert any("tests/test_labels.py" in str(row) for row in result["impact"])
     assert result["findings"][0]["confidence"] == "candidate"
     checked = review(project, "--", sys.executable, "-m", "unittest", "discover", "-s", "tests",
@@ -165,7 +165,7 @@ def test_pr_review_uses_remote_head_without_creating_local_refs(project, tmp_pat
     (project / "labels.py").write_text("local changes")
     result = review(project, "--base", "main", "--pr", "7")
     assert result["head"] == git_out(project, "rev-parse", "HEAD")
-    assert "labels.py:3" in result["page"]
+    assert result["findings"][0]["path"] == "labels.py"
     assert git_out(project, "show-ref") == before
     assert (project / "labels.py").read_text() == "local changes"
 
@@ -208,7 +208,7 @@ def test_a_review_names_a_folder_git_cannot_open(project, changed):
         "Skipped folder: [Errno 13] Permission denied: 'ex\\\\tra'. Make it readable, or have Git ignore the whole folder, "
         "such as with the line /ex\\\\tra/ in .git/info/exclude.")
     assert report["success"] is changed, report
-    assert f"- Gap: {gap}" in report["page"] if changed else f"Comparison incomplete. {gap}" in report["error"], report
+    assert gap in report["gaps"] if changed else f"Comparison incomplete. {gap}" in report["error"], report
 
 
 @BOUND_BY_PERMISSIONS
@@ -218,8 +218,8 @@ def test_a_review_page_never_names_the_account(project, tmp_path):
     (tmp_path / "linked/labels.py").write_text("")
     (tmp_path / "linked/extra").mkdir()
     with unreadable(tmp_path / "linked/extra"):
-        result = run_raw("review-diff", "--target-dir", str(tmp_path / "linked"), env={**os.environ, "HOME": str(tmp_path)})
-    page = json.loads(result.stdout)["page"]
+        result = run_raw("review-diff", "--target-dir", str(tmp_path / "linked"), "--pretty", env={**os.environ, "HOME": str(tmp_path)})
+    page = result.stdout
     assert "with the line /extra/ in ~/labels/.git/info/exclude." in page and str(tmp_path) not in page, page
 
 
@@ -252,9 +252,9 @@ def test_removed_reexports_and_non_code_changes_are_reviewable(project):
     (project / "CHANGELOG.md").write_text("Breaking change")
     (project / ".env.local").write_text("PRIVATE=hidden")
     report = review(project)
-    paths = {row["path"] for item in report["impact"] for row in item["callers"]}
+    paths = {place.rpartition(":")[0] for row in report["impact"] for kind in ("callers", "before") for place in row.get(kind, [])}
     assert {"packages/ui/screen.tsx", "service.py"} <= paths
-    assert "+Breaking change" in report["patches"]["CHANGELOG.md"]
+    assert "+Breaking change" in {file["path"]: file["patch"] for file in report["files"]}["CHANGELOG.md"]
     assert "PRIVATE=hidden" not in str(report)
 
 
@@ -264,5 +264,6 @@ def test_skipped_gitlink_does_not_hide_changes(project):
     git_out(project, "update-index", "--add", "--cacheinfo", f"160000,{head},dependency")
     git_out(project, "-c", "commit.gpgsign=false", "commit", "-qm", "gitlink")
     run = run_raw("review-diff", "--target-dir", str(project), "--base", head, "--head", "HEAD")
-    error = json.loads(run.stdout)["error"]
-    assert run.returncode and "incomplete" in error and "dependency" in error
+    report = json.loads(run.stdout)
+    assert (report["files"], report["not_shown"]) == ([], ["1 submodule that changed: dependency (new)"])
+    assert "Skipped link or submodule dependency." in report["gaps"]

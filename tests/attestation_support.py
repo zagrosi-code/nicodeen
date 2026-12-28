@@ -71,9 +71,9 @@ def read_only_git(repo: Path) -> Iterator[None]:
             path.chmod(mode)
 
 
-def init_quiet_git(repo: Path) -> None:
+def init_quiet_git(repo: Path, *init_args: str) -> None:
     """Keep background maintenance from changing .git while tests copy it or make it read-only."""
-    git(repo, "init", "-q")
+    git(repo, "init", "-q", *init_args)
     git(repo, "config", "maintenance.auto", "false")
     git(repo, "config", "gc.auto", "0")
 

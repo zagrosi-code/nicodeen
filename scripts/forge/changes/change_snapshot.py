@@ -39,6 +39,7 @@ MOST_OPENED = 5000  # Of those: some projects hold tens of thousands as data. Th
 STARTS = {True: re.compile(rb"#!.*(?:python|pypy|\buv\b)"), False: re.compile(rb"#!.*\b(?:bun|deno|node|tsx|zx)")}
 WORKTREE = "worktree"  # What a snapshot of the files on disk has in place of a commit.
 MOST_STEPS = 1000  # Through the folders and links that one link names; more are a loop.
+CONVERTED = re.compile(r"i/(?:lf|none)?\s+w/(?:crlf|mixed)\b")  # What `ls-files --eol` says of a file with CRLF on disk, unless its commits hold it as well.
 
 
 def _reserved_windows_path(name: str) -> bool:
@@ -384,12 +385,13 @@ def compare(root: Path, base: str, head: str | None, *, whole: bool = False) -> 
     """Both sides of a diff. Unless they are wanted `whole`, they keep only code and what changed, so that a project with
     more pictures and data than memory holds can still be compared."""
     (before, old), (after, new) = _listed(root, base), _listed(root, head)
+    programs, links = _index_modes(root, after)
     like = before.revision
     before.names = {name: _named(file, like) for name, file in old.items()}
 
     def changed(name: str, file: _File) -> bool:
-        return (name not in old or file.link or old[name].link or old[name].size != file.size
-                or (name in before.executable) != (name in after.executable) or _named(file, like) != before.names[name])
+        return (name not in old or file.link or name in links or old[name].link or old[name].size != file.size
+                or (name in before.executable) != (name in programs) or _named(file, like) != before.names[name])
 
     kept = {name: file for name, file in new.items() if whole or file.code or changed(name, file)}
     after.files = _contents(root, kept)
@@ -404,31 +406,42 @@ def compare(root: Path, base: str, head: str | None, *, whole: bool = False) -> 
     return before, after
 
 
-def changed(root: Path, base: Snapshot, head: Snapshot) -> set[str]:
-    """The names that differ. For files on disk, Git's settings decide: a line may end in CRLF there and in LF in a commit, and where
-    the file system keeps no execute bit, or a file with its target stands for a link, only the index knows of it."""
-    if head.revision != WORKTREE:
-        return base.differing(head)
+def _index_modes(root: Path, side: Snapshot) -> tuple[set[str], set[str]]:
+    """Read modes the disk cannot represent before discarding files whose contents are unchanged."""
+    if side.revision != WORKTREE:
+        return side.executable, set()
     lacks = {name for name in ("filemode", "symlinks") if (git(root, "config", "--bool", "--get", f"core.{name}", check=False) or "").strip() == "false"}
-    if lacks:
-        entries = (entry.partition("\t") for entry in git(root, "ls-files", "--stage", "-z").split("\0"))
-        modes = {name: told[:6] for told, _, name in entries if name in head.listed}
-        if "filemode" in lacks:
-            head = replace(head, executable={name for name, mode in modes.items() if mode == "100755"})
-        if "symlinks" in lacks:
-            head = replace(head, links=head.links | {name: head.files[name].decode(errors="replace") for name, mode in modes.items()
-                                                     if mode == "120000" and name in head.files})
-    differ = base.differing(head)
-    endings = {name for name in differ - (base.executable ^ head.executable) if b"\r\n" in head.files.get(name, b"")
-               and head.files[name].replace(b"\r\n", b"\n") == base.files.get(name)}
-    if endings:
-        converts = (git(root, "config", "--get", "core.autocrlf", check=False) or "").strip().lower() in ("true", "input")
-        for entry in git(root, "ls-files", "--eol", "-z").split("\0"):
+    if not lacks:
+        return side.executable, set()
+    entries = (entry.partition("\t") for entry in git(root, "ls-files", "--stage", "-z").split("\0"))
+    modes = {name: told[:6] for told, _, name in entries if name in side.listed}
+    programs = {name for name, mode in modes.items() if mode == "100755"} if "filemode" in lacks else side.executable
+    links = {name for name, mode in modes.items() if mode == "120000"} if "symlinks" in lacks else set()
+    return programs, links
+
+
+def as_told(root: Path, base: Snapshot, side: Snapshot) -> Snapshot:
+    """Apply Git's index modes and line ending settings to a worktree snapshot."""
+    if side.revision != WORKTREE:
+        return side
+    programs, links = _index_modes(root, side)
+    if links or programs != side.executable:
+        targets = {name: side.files[name].decode(errors="replace") for name in links if name in side.files}
+        side = replace(side, executable=programs, links=side.links | targets)
+    if endings := {name for name in base.differing(side) if b"\r\n" in side.files.get(name, b"")}:
+        converts, files = (git(root, "config", "--get", "core.autocrlf", check=False) or "").strip().lower() in ("true", "input"), dict(side.files)
+        for entry in git(root, "ls-files", "--eol", "-z", "--cached", "--others", "--exclude-standard").split("\0"):
             told, _, name = entry.partition("\t")
             attributes = told.partition("attr/")[2].strip()
-            if name in endings and "i/lf" in told and "w/crlf" in told and (attributes.startswith("text") or converts and not attributes):
-                differ.discard(name)
-    return differ
+            if name in endings and CONVERTED.match(told) and (attributes.startswith("text") or converts and not attributes):
+                files[name] = files[name].replace(b"\r\n", b"\n")
+        side = replace(side, files=files)
+    return side
+
+
+def changed(root: Path, base: Snapshot, head: Snapshot) -> set[str]:
+    """The names that differ for Git."""
+    return base.differing(as_told(root, base, head))
 
 
 def probe(folder, argv, timeout, *, project=None, shared=None, changed=(), prompt=None, output_limit=child_process.OUTPUT_LIMIT, cancel_event=None):

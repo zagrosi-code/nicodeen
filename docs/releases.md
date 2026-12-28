@@ -1,5 +1,13 @@
 # Releases
 
+## 0.19.4 — a review reads the riskiest files first
+
+- **Nothing is cut any more.** `review-diff` showed the files of a change by name and left out all that came after 64,000 characters. In nicodeen’s own history, that hid half of the files whose faults were found later. Now sign-in, payments, the database and checks that may be gone come first, then other code, settings, tests and docs, each with its reason. A long change comes in parts that Claude Code, Codex and Gemini CLI all show whole, and each names the command for the next.
+- **Moves and deletions show what they may break.** Files that still import a code file as before are listed, though they did not change themselves. A file that moved and changed shows only what changed in it.
+- Files that nobody has to read are all named with the reason: written by a tool, only moved, or without text. A file that became a program, a link or empty says so, and a file in place of a submodule is shown.
+- `review-diff --base main` starts where your branch left `main`. For JSON readers, `files[].path` and `files[].patch` replace `changed` and `patches`. Follow `next_command` through the parts instead of reading `page`. Impact callers are now `path:line` strings.
+- `pr queue` says “read closely” for a pull request that changes only a database migration. Before, it took the migration for a generated file.
+
 ## 0.19.3 — a session can't delete what another has not saved
 
 - With [guardrails](https://zagrosi-code-nicodeen.docs7.io/guardrails) on, `rm -rf .claude/worktrees/login`, `git worktree remove --force` and `git clean -ffdx` no longer take a worktree that holds changed files or commits on no branch. The agent reads which one, what is in it, such as `1 changed file and 1 new ("README.md", "notes.md")`, and how to save it first. A clone inside the project counts too, with its unpushed commits and stashes, and so does a submodule.

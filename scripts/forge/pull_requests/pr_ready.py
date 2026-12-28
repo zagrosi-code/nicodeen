@@ -19,9 +19,9 @@ from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
 from ..changes import leftover_files as _leftover_files
 from ..changes import leftovers as _leftovers
+from ..changes import path_kinds as _path_kinds
 from ..changes import provenance as _provenance
 from ..core import output as _output
-from ..core import recognize_tests as _recognize_tests
 from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 from ..review import doc_check as _doc_check
@@ -110,13 +110,6 @@ NOTABLE = (("database migration", re.compile(r"(?:^|/)migrations?/|(?:^|/)schema
            ("container or deployment file", re.compile(r"(?:^|/)(?:Dockerfile|docker-compose[^/]*|[^/]+\.tf|vercel\.json|fly\.toml|netlify\.toml)$"),
             r"docker|deploy|container|terraform|infra"),
            ("licence", re.compile(r"(?:^|/)LICEN[CS]E[^/]*$"), r"licen[cs]e"))
-
-
-def kind(path: str) -> str:
-    """What a changed file is to the person who reads the change."""
-    suffix = PurePosixPath(path).suffix.lower()
-    return ("generated" if _changed_file.GENERATED.search(path) else "tests" if _recognize_tests.is_test_path(path)
-            else "code" if suffix in _changed_file.HASH or suffix in _changed_file.SLASH else "docs" if suffix in _finish_check.DOCS else "other")
 
 
 def _git(root: Path, *args: str) -> str:
@@ -261,7 +254,7 @@ def _held(path: str, text: str) -> list[tuple[int, str, str]]:
     """The secrets in a file, or in the lines added to it: the line, what it is, and its text."""
     if _security_scan.ENV_FILE.search(path) and _security_scan.holds_secrets(text):
         return [(1, "the secrets of a settings file", "")]
-    return _security_scan.secrets_in(path, text, code=kind(path) in ("code", "tests"))
+    return _security_scan.secrets_in(path, text, code=_path_kinds.kind(path) in ("code", "tests"))
 
 
 def _secrets(root: Path, base: str, files: list[_changed_file.Changed], gaps: list[str]) -> list[dict[str, Any]]:
@@ -378,7 +371,7 @@ def check(root: Path, base: str | None, body: str | None, title: str, since: str
         problems += _text_problems(root, body, title, files, present, start.commit, about, packages, proof)
     sizes: Counter[str] = Counter()
     for file in files:
-        sizes["generated" if file.unread == "generated" else kind(file.path)] += len(file.added) + len(file.removed)
+        sizes[_path_kinds.kind(file.path, file.unread == "generated")] += len(file.added) + len(file.removed)
     if sizes["code"] > LARGE:
         problems.append(_problem("large", f"{sizes['code']:,} changed lines of code.", "Split it into steps that each work, or say where to look first."))
     left = [lead for lead in leads if lead.kind != "dependency"]

@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from attestation_support import init_quiet_git
 from forge_test_helpers import git_out, load_zagrosi_module, run_cmd, run_raw
 from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
@@ -28,10 +29,7 @@ def commit(root):
 
 @pytest.fixture
 def shop(tmp_path):
-    git_out(tmp_path, "init", "-q", "-b", "main")
-    # Commits start detached maintenance whose locks come and go while a test copies `.git`.
-    git_out(tmp_path, "config", "maintenance.auto", "false")
-    git_out(tmp_path, "config", "gc.auto", "0")
+    init_quiet_git(tmp_path, "-b", "main")
     write(tmp_path, {
         "src/orders.py": "def load_order(): return 1\n",
         "src/forms.py": "from pathlib import Path\n\nclass Form: pass\n\ndef load_form(): return Form(Path())\n",
@@ -463,7 +461,7 @@ def test_users_that_are_uncertain_raise_the_depth_too(module):
 
 
 def test_every_kind_of_risk_that_sorts_pull_requests_has_its_rollout_note(module):
-    assert module.ROLLOUT.keys() == module.pull_requests.RISKS.keys() and set(module.DEEP) < module.ROLLOUT.keys()
+    assert module.ROLLOUT.keys() == module.path_kinds.RISKS.keys() and set(module.DEEP) < module.ROLLOUT.keys()
 
 
 def test_money_in_a_caller_leaves_the_depth_and_much_use_raises_it(shop):
