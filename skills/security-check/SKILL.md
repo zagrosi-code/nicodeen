@@ -38,9 +38,9 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" security-scan --target-dir "{t
 ```
 
 It only reads code, and writes one row per route, reachable table and lead to `.nicodeen/security/check.md`, which Git ignores.
-Each row is a question, not a verdict. List routes it has “Not looked at” with the framework's own command and add rows
-by hand. Open each check it counted: does it really ask? Read the project's notes on who may do what, then tell the user
-what you found, worst first. `leftovers --all` adds stand-ins and test data that would go live.
+Each row is a question, not a verdict. List routes it has “Not looked at” with the framework's own command and add rows.
+Open each check, first those that “may let everyone through”: does it really ask? Read the project's notes on who may do
+what, then tell the user what you found, worst first. `leftovers --all` adds stand-ins and test data that would go live.
 
 **Stop before running anything** if it says that starting the project touches a live service: wait until the user names a
 throwaway copy. Never try a key, a payment or a request against production or a site the user doesn't own.
@@ -68,7 +68,7 @@ signed-in B from reading or changing A's record?” No line means no check.
 
 ## 3. Fix what is open
 
-Take the worst first: other people's data, then money, then the rest. Keep the failing test, make the smallest fix at the
+Take other people's data first, then money, then the rest. Keep the failing test, make the smallest fix at the
 place every route shares, such as middleware, a query that names the owner or a row rule, and run the test and the suite.
 Never loosen a check to make a test pass. Fixing is part of the job unless the user asked only for a report; a schema
 change on a database that holds people's data needs their yes.
@@ -95,4 +95,4 @@ and what the user said, with the date. Never write “secure” or a score: this
 code nobody read, other people's services or the live site. Name what a specialist should still look at when the app
 holds health data, money or children's data.
 
-Run it again before the next launch: only new ways in and changed code are asked about again.
+Run it again before the next launch: it asks only about new ways in and changed code.

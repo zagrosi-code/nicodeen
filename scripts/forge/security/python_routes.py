@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable, Iterator
 
 from . import meanings as _meanings
+from . import python_strangers as _strangers
 from .addresses import addresses, beginning, join_address
 from .caller_checks import CHECK, Door
 from .project_code import NO_NAME, WORD, Sources
@@ -198,7 +199,8 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 if written["kind"] == "class":
                     yield from _per_method(sources, name, first[0], address, Answer(whole, file=name, start=begins), scope.asks, one.start("open"))
                 else:
-                    yield Door(_verbs(code, spans if one["verb"] in ("route", "api_route") else []) or ROUTED[one["verb"]], address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", other, sent, opening=one.start("open"))
+                    yield _strangers.asked(sources, Door(_verbs(code, spans if one["verb"] in ("route", "api_route") else []) or ROUTED[one["verb"]], address, name, sources.line(name, first[0]), whole,
+                                                         f"{scope.asks}\n{front}", other, sent, opening=one.start("open")), name, begins, written.start("kind"), scope.given)
     for match in added(code):
         opening = match.start("open")
         spans = code.parts(opening)
@@ -216,8 +218,11 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)
             else:
-                yield Door((match["verb"] or listed or ("ALL" if behind.missing or len(spans) < 2 or match[0] == "add_resource(" and not rest else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
-                           f"{code.settled(match.start(), code.end(opening) + 1, opening, idle=behind.idle)}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)
+                call = code.settled(match.start(), code.end(opening) + 1, opening, idle=behind.idle)
+                door = Door((match["verb"] or listed or ("ALL" if behind.missing or len(spans) < 2 or match[0] == "add_resource(" and not rest else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
+                            f"{call}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)
+                own = DEFINES.search(sources.read(behind.file).bare, behind.start) if behind.file.endswith(".py") else None
+                yield _strangers.asked(sources, door, behind.file, behind.start - len(call) - 1, own.start("kind"), asks.given, match.start()) if own else door
     for opening, match in tables(code).items():
         spans = django_parts(code, opening)
         if len(spans) < 2 or not WORD.search(bare, *spans[1]):

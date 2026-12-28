@@ -11,6 +11,7 @@ import base64
 from collections.abc import Iterator
 import json
 from pathlib import Path, PurePosixPath
+import platform
 import re
 from typing import Any
 
@@ -32,6 +33,7 @@ from . import security_doors as _doors
 from . import security_sheet as _sheet
 from . import shared_checks as _shared_checks
 from . import unread_routes as _unread_routes
+from .python_strangers import strangers_of
 
 SHOWN = 60
 SECRET_NAME = r"\w*(?:SECRET|PASSWORD|PASSWD|TOKEN|SALT|PRIVATE_KEY|API_KEY|SIGNING_KEY|ENCRYPTION_KEY)\w*"
@@ -290,6 +292,7 @@ def scan(root: Path) -> tuple[dict[str, Any], list[_sheet.Row]]:
         door.above = " ".join(one["fingerprint"] for one in above)
         if above and not door.check:
             row["maybe"] = f"{above[-1]['text'].partition(', for ')[0]} in line {above[-1]['line']}"
+    unknown += [f"{name} is no Python that {platform.python_version()} can read, so a sign-in there counts by its name, optional or not." for name in strangers_of(sources).unread]
     shown = [{name: value for name, value in row.items() if name != "fingerprint"} for row in findings[:SHOWN]]  # A weak secret can be guessed from it.
     report = {"success": True, "doors": rows, "shared_checks": shared, "tables": [table.as_dict() for table in tables], "findings": shown, "more": max(0, len(findings) - SHOWN),
               "starting_it_touches": _reach(sources), "absent": _absent(sources) if doors else [], "gaps": gaps + unknown + _unread_routes.unread(sources, doors)}
@@ -305,7 +308,9 @@ def _text(report: dict[str, Any]) -> list[str]:
         return [report["error"]]
     rows, tables = report["doors"], [table for table in report["tables"] if table["problems"]]
     unasked, asked = [row for row in rows if not row["check"]], [row for row in rows if row["check"]]
-    lines = [f"{_wording.plural(len(rows), 'door')}, {len(unasked)} with no check in sight. {_wording.plural(len(report['tables']), 'table')}, {len(tables)} open. "
+    doubted = [row for row in asked if "optional" in row]
+    lines = [f"{_wording.plural(len(rows), 'door')}, {len(unasked)} with no check in sight{f' and {len(doubted)} whose check may let everyone through' if doubted else ''}. "
+             f"{_wording.plural(len(report['tables']), 'table')}, {len(tables)} open. "
              f"{_wording.plural(len(report['findings']) + report['more'], 'other lead')}."]
 
     def group(title: str, items: list[str], more: int = 0) -> None:
@@ -314,19 +319,21 @@ def _text(report: dict[str, Any]) -> list[str]:
             lines.extend(["", title, *(f"  {item}" for item in items[:SHOWN]), *([f"  and {more} more"] if more else [])])
 
     def door(row: dict[str, Any]) -> str:
-        notes = [*([row["check"]] if row["check"] else []), *(["no owner in sight"] if row["check"] and row["takes_id"] and not row["owner"] else []),
+        notes = [*([row["check"]] if row["check"] else []), *([f"{row['optional']} {'may let' if row['check'] else 'lets'} everyone through"] if "optional" in row else []),
+                 *(["no owner in sight"] if row["check"] and row["takes_id"] and not row["owner"] else []),
                  *([f"maybe covered by {row['maybe']}"] if "maybe" in row else []), *([f"the code of {row['not_found']} was not found"] if "not_found" in row else [])]
         return f"{row['method']} {row['path']}  {_where(row)}" + (f" ({', '.join(notes)})" if notes else "")
 
     group("Starting this project here touches these: name a throwaway copy first", [f"{_where(row)} {row['name']}: {row['text']}" for row in report["starting_it_touches"]])
     group(f"No check in sight{', though one further down may stand in front of it' if report['shared_checks'] else ''}: ask as a stranger", [door(row) for row in unasked])
+    group("A check that may let everyone through: ask as a stranger", [door(row) for row in doubted])
     group("Takes an id: ask for another customer's", [door(row) for row in asked if row["takes_id"]])
     group("Checks in front of several doors: read which they cover", [f"{_where(row)} {row['text']}" for row in report["shared_checks"]])
     group("Tables", [f"{table['table']}  {_where(table)} {'; '.join(table['problems'])}" for table in tables])
     group("Leads", [f"[{row['kind']}] {_where(row)} {row['text']}" for row in report["findings"]], report["more"])
     group("Nothing here", [f"{row['what']}: {row['why']}" for row in report["absent"]])
     group("Not looked at", report["gaps"])
-    group("Counted as checked, for the word in brackets: read whether it really asks", [door(row) for row in asked if not row["takes_id"]])
+    group("Counted as checked, for the word in brackets: read whether it really asks", [door(row) for row in asked if not row["takes_id"] and "optional" not in row])
     return lines + _sheet.lines(report.get("sheet"))
 
 
