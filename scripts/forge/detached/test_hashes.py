@@ -3,7 +3,7 @@
 # BEGIN TEST MANIFEST
 TEST_MANIFEST = {
     "adopt_support.py": "7b52be72a5c3abb5de66f030a34c7115ca11c34582ccc9d18cba5fa335185da0",
-    "attestation_support.py": "c4688b9b286d8b0c059374dded80b1b845d3fd5767f2a4c2d50bc5d12a3a0f72",
+    "attestation_support.py": "c50b02f13434c5c8957b8607f29156428d7651382cecc8cda62def92702f9fae",
     "carried_support.py": "c553239592116c90dd307f699042822200e71a6494e8d3a4a75ab16db7bee26e",
     "conftest.py": "d1299a2c4d781ffd8aa1547c9d384e43eb7d24295539b2c23ee7a49a3740b710",
     "design_support.py": "c2ba5e3e284ab5980c7a6df17a45401c661752903647eb4c1f4eb334af12210f",
@@ -338,7 +338,7 @@ TEST_MANIFEST = {
     "test_version_servers.py": "6b7cb1f65cbe5feb0a847c475f00ace0ad27a7087ad06ae27ea4ef18d4c212e7",
     "test_where.py": "e57b5e20ad4c8cd1ef14438e404f4d4ad98ac12a55c20cefbf0c575b8e37416a",
     "test_workflow_admission.py": "57ced365ac021268cbe2545879c1451851aecd70f4baba0debd0eec3c217a4ab",
-    "test_workflow_brief.py": "f1060efea75c90630f5145022682bfce76883eda45dea0732d974a45e95bb0c9",
+    "test_workflow_brief.py": "4ec37ecbb8fcdc1fd3112d99f74c7e9174671ec484e2f2401fdb2d8e16ab09ad",
     "test_workflow_checks.py": "cde478834979fca03798ac8024d46528001f146e46e837071c5e177022cc5666",
     "test_workflow_efficiency.py": "5b709109c678f72c3395574ebd11a9003cbcb9d76dc218136f8cc53fac8d514c",
     "test_workflow_handoff.py": "faf9d90013d310d41eab35212a00c5a155e503d389dfd4234e7e63e33be88cc2",
