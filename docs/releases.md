@@ -1,5 +1,14 @@
 # Releases
 
+## 0.20.0 — follow what an install or a sign-in depends on
+
+- [`packages check --changed`](https://zagrosi-code-nicodeen.docs7.io/packages#look-yourself) names the input that changed and the command that installs from it. It follows variables, arguments and lists across scripts, images, workflows and makefiles. It can spot two scripts swapping arguments, a deleted key that activates a default and a removed override. When it cannot prove the exact value, it names the file to check.
+- `packages outdated` no longer takes `--catalog`. It wrote a list that nothing read.
+- `security-scan` distinguishes a required sign-in from one that lets a stranger through. A FastAPI route that accepts a missing bearer token needs another check. A route that rejects a missing user keeps its check. If the scanner cannot follow a dependency, a changed setting or a later middleware, it flags the route for a manual check.
+- Reviews, change checks and scans use the surrounding files to tell project code from generated or third-party files in folders such as `build`, `out` and `vendor`.
+- [Guardrails](https://zagrosi-code-nicodeen.docs7.io/guardrails) handle long commands, deep paths and large queries within the same time limit. A refused [overnight run](https://zagrosi-code-nicodeen.docs7.io/overnight) no longer repeats a long script in its report.
+- `overnight start` can report a run that finished before the first check. Parallel builds stop handing work to a host as soon as it reports a usage limit.
+
 ## 0.19.4 — a review reads the riskiest files first
 
 - **Nothing is cut any more.** `review-diff` showed the files of a change by name and left out all that came after 64,000 characters. In nicodeen’s own history, that hid half of the files whose faults were found later. Now sign-in, payments, the database and checks that may be gone come first, then other code, settings, tests and docs, each with its reason. A long change comes in parts that Claude Code, Codex and Gemini CLI all show whole, and each names the command for the next.
