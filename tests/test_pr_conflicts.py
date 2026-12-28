@@ -853,6 +853,8 @@ def test_random_merges(parted, tool, monkeypatch):
     report = tool.check(root)
     assert not report["findings"] and report["kept"] == report["wrote"] > 200
     assert len(ran) < 2 * len(files)  # Never a process of its own for each file.
+    # Import resolution needs the result tree. Ordinary paths need no extra walk of the base tree.
+    assert not any(command[1] == "ls-tree" and command[-1] == report["start"] for command in ran)
     taken = {}
     for name in files:
         text = (root / name).read_text(encoding="utf-8").splitlines(True)

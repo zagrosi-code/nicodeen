@@ -275,8 +275,15 @@ def _waiting(git: Git, case: Case, trial: Trial, unmerged: Iterable[str], own: C
 
 def _others(git: Git, case: Case, changes: list[_loss.Changes]) -> _whose_files.Others:
     """The files that are not this project's own, by all that either side has or had."""
-    return _whose_files.Others({*git.names("ls-tree", "-r", "-z", "--name-only", case.start),
-                                *(name for side in changes for start, change in side.items() for name in (start, change.path))})
+    def names() -> Iterator[str]:
+        # Others consumes this only when an ambiguous folder needs its neighbours.
+        yield from git.names("ls-tree", "-r", "-z", "--name-only", case.start)
+        for side in changes:
+            for start, change in side.items():
+                yield start
+                yield change.path
+
+    return _whose_files.Others(names())
 
 
 def _judged(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], result: _loss.Changes, later: _loss.Changes | None,

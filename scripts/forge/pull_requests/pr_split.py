@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from collections.abc import Iterator
 from functools import cmp_to_key
 import os
 from pathlib import Path, PurePosixPath
@@ -254,7 +255,16 @@ def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list
             chain.append(git("commit-tree", "HEAD^{tree}", "-p", chain[-1], "-m", name))  # One commit per step, so blame names steps.
             changes.append(_numbers(checkout, setup, chain[-2], chain[-1]))
             row |= {"files": len(changes[-1]), "lines": sum(change["added"] + change["removed"] for change in changes[-1]), "look_at": []}
-        others = _whose_files.Others({*git("ls-files", "-z").split("\0"), *(row["path"] for rows in changes for row in rows)})
+        def project_paths() -> Iterator[str]:
+            # A repository listing can exceed the rehearsal command's diagnostic output limit.
+            yield from _read(checkout, setup, "ls-files", "-z").split("\0")
+            for rows in changes:
+                for row in rows:
+                    if row["old"]:
+                        yield row["old"]
+                    yield row["path"]
+
+        others = _whose_files.Others(project_paths())
         for index, lead in [*_leads(changes, others), *_rewritten(checkout, setup, chain, others)]:
             report["steps"][index - 1]["look_at"].append(lead)
         ends = git("rev-parse", "HEAD^{tree}")
