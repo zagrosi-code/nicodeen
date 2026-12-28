@@ -27,7 +27,7 @@ BESIDE = {"tox.ini", "tox.toml", "noxfile.py", ".pre-commit-config.yaml"}  # Fil
 # Files that run commands, and all those that may hold one. A command may install packages of its own.
 RUNS = "|".join((r"\.(?:sh|bash|zsh|ps1|cmd|bat|mk)$", r"(?:^|/)(?:(?:GNU)?[mM]akefile|[jJ]ustfile|(?:Proc|Jenkins|Vagrant)file|(?:[^/]*[-.])?(?:[dD]ocker|[cC]ontainer)file(?:[-.][^/]*)?|tox\.ini)$",
                  r"(?:^|/)(?:\.husky/[^/_]+|(?:bin|ci|scripts?|tools|\.githooks)/[^/.]+)$"))
-COMMANDS = re.compile(rf"{RUNS}|\.(?:ya?ml|ipynb)$|(?:^|/)(?:(?:devcontainer|package|vercel)\.json|(?:pyproject|tox|hatch|netlify)\.toml)$")
+COMMANDS = re.compile(rf"{RUNS}|\.(?:ya?ml|ipynb)$|(?:^|/)(?:(?:devcontainer|package|vercel)\.json|(?:pyproject|tox|hatch|netlify|fly)\.toml)$")
 OF_YARN = re.compile(r"(?:^|/)\.yarn/(?:releases|plugins)/.+\.[cm]?js$")  # Code that a project keeps and that yarn runs at each command.
 RUNTIMES = {".nvmrc": "npm", ".node-version": "npm", ".python-version": "pypi"}
 # Folders that stand in for other projects: what they ask for is no part of this one.
@@ -51,7 +51,8 @@ class Files(NamedTuple):
     nested: list[str]
     closed: list[str]
     skipped: frozenset[str] = frozenset()  # Files that a sparse checkout left out.
-    loose: frozenset[str] = frozenset()  # Files that may hold commands and that Git does not know yet.
+    fresh: frozenset[str] = frozenset()  # Files that Git does not know yet,
+    loose: frozenset[str] = frozenset()  # and those of them that may hold commands.
 
 
 def above(folder: str) -> list[str]:
@@ -155,11 +156,11 @@ def on_disk(root: Path) -> Files:
     nested = sorted({file for _, mode, file in rows if mode == "160000"})
     names = {file for _, mode, file in rows if mode != "160000" and _matters(file) and not _ignored(file, tracked=True)}
     skipped = frozenset(file for tag, _, file in rows if tag == "S" and file in names)
-    unknown = [file for name in (loose or b"").split(b"\0") if (file := os.fsdecode(name)) and not file.endswith("/") and (_matters(file) or commands(file)) and not _ignored(file, tracked=False)]
-    names.update(filter(_matters, unknown))
+    fresh = [file for name in (loose or b"").split(b"\0") if (file := os.fsdecode(name)) and not file.endswith("/") and not _ignored(file, tracked=False)]
+    names.update(filter(_matters, fresh))
     if not rows and not loose:
         names = {file for file in walked(root, closed) if _matters(file)}
-    return Files(sorted(file for file in names if file in skipped or there(root / file)), nested, closed, skipped, frozenset(filter(commands, unknown)))
+    return Files(sorted(file for file in names if file in skipped or there(root / file)), nested, closed, skipped, frozenset(fresh), frozenset(filter(commands, fresh)))
 
 
 def in_commit(root: Path, commit: str) -> Files:

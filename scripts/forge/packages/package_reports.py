@@ -340,7 +340,6 @@ def outdated(report: dict[str, Any]) -> list[str]:
     lines += _first([f"  {row['package']} {row['has']}, and {row['newest']} is out, but {row['why']}" for row in report["waiting"]])
     lines += _first([f"Not checked: {row['package']}: {row['why']}" for row in report["not_checked"]])
     lines += [f"{_wording.plural(report['current'], 'package')} at the newest good version."] if report["current"] else []
-    lines += [f"The catalogue of versions is in {report['catalog']}."] if report.get("catalog") else []
     return [*lines, *(f"Not covered: {gap}." for gap in report["gaps"]), *_told(report)]
 
 

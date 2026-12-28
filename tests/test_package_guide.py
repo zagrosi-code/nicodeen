@@ -4,7 +4,7 @@ import re
 
 import pytest
 from forge_test_helpers import ROOT, SCRIPT
-from package_fixtures import Desk, npm_lock
+from package_fixtures import Desk, npm_lock, step_of
 from runtime_support import load_runtime
 
 SHOP = {"name": "shop", "license": "MIT", "engines": {"node": ">=20.9"}, "dependencies": {"next": "14.2.30", "react": "^18.2.0", "react-dom": "^18.2.0"}}
@@ -35,6 +35,14 @@ def test_the_guide_shows_what_the_commands_say(forge, tmp_path, monkeypatch, cap
     said = iter(desk(*args, text=True).splitlines())
     for line in shown(start):  # The guide leaves lines out, but shows the others whole and in order.
         assert line in said, line
+
+
+def test_the_guide_shows_which_line_elsewhere_decides_an_install(forge, tmp_path, monkeypatch, capsys):
+    """One that surely does, and one that may."""
+    files = {"versions.env": "RUFF=0.4\n", "setup.sh": ". ./versions.env\npip install ruff==$RUFF\n", "Dockerfile": "FROM python:3.13\nARG TOOLS\nRUN pip install $TOOLS\n",
+             "compose.yml": "services:\n  app:\n    build:\n      context: .\n      args:\n        TOOLS: ${APP_TOOLS}\n", ".env": "PORT=80\nAPP_TOOLS=black\n"}
+    report = step_of(Desk(forge, tmp_path, monkeypatch, capsys))({"package.json": SHOP, **files}, {"versions.env": "RUFF=0.5\n", ".env": "PORT=80\nAPP_TOOLS=mypy\n"})
+    assert report["gaps"] == shown("versions.env")
 
 
 def test_the_guide_shows_how_a_broken_step_reads(forge):

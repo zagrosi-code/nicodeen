@@ -1,7 +1,4 @@
-"""Which packages of a project are behind: what to fix first, what can move together, and what needs a step of its own.
-
-It also writes the versions of those packages down with their date, for tools that compare without asking a registry.
-"""
+"""Which packages of a project are behind: what to fix first, what can move together, and what needs a step of its own."""
 
 from __future__ import annotations
 
@@ -239,18 +236,3 @@ def _urgent(verdict: _verdicts.Verdict, behind: dict[Name, Behind], forced: Coll
     elif verdict.instead and name in behind:
         line["how"] = "one at a time" if verdict.instead != behind[name].near or name in apart else "with its patch" if name in patched else "together"
     return line
-
-
-def catalogue(known: Iterable[_verdicts.Verdict], today: str) -> dict[str, Any]:
-    """The versions of each package from the one in use on, those that somebody advises against, and its notes, with the day of the look-up."""
-    packages = {}
-    for verdict in known:
-        facts = verdict.facts
-        if facts is None:
-            continue
-        ecosystem, at = facts.ecosystem, _ranges.parse(facts.ecosystem, verdict.version)
-        stable = [number for number in reversed(_ranges.newest_first(ecosystem, facts.releases))
-                  if not _ranges.early(ecosystem, number) and at and (parsed := _ranges.parse(ecosystem, number)) and parsed >= at]
-        against = {number: words for number in stable if (words := facts.releases[number].deprecated or facts.releases[number].yanked)}
-        packages[f"{ecosystem}:{facts.name}"] = {"versions": stable, **({"deprecated": against} if against else {}), **({"migration": links[0]} if (links := _facts.notes(facts)) else {})}
-    return {"as_of": today, "packages": packages}

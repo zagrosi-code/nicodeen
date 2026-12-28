@@ -194,10 +194,6 @@ def outdated(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     bench = _judge(project, args, names)
     report, known = _upkeep.outdated(bench, names)
     bench.library.tidy()
-    if args.catalog:
-        path = _storage.resolve_path(args.catalog)
-        _storage.write_json(path, _upkeep.catalogue(known, bench.now.date().isoformat()))
-        report["catalog"] = str(path)
     gaps = list(dict.fromkeys([*project.gaps, *report["gaps"], *bench.library.client.gaps()]))
     return {**report, **_place(project, root), "gaps": gaps, "asked": max((verdict.facts.asked for verdict in known if verdict.facts), default=None),
             "next_action": _reports.after_outdated(report, not bench.library.client.unanswered)}
