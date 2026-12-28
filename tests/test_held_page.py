@@ -6,7 +6,7 @@ import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import Mock
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener
 
 import pytest
 
@@ -259,7 +259,7 @@ def test_what_a_program_writes_anew_each_time_is_no_other_file(held, monkeypatch
     with server(side(1)) as before, server(side(2)) as now:
         if lost:
             # Fetch and discard the first response without a visit. Keep both browser attempts for real frames.
-            with urlopen(now, timeout=10) as response:
+            with build_opener(ProxyHandler({})).open(now, timeout=10) as response:
                 assert b"<button>Next</button>" in response.read()
         got = FORGE.compare_screen.compare(held, before, now, LAPTOP, {"do": [{"click": "text=Next"}]}, START, whole=True, served=True)
     assert got.state == "changed", got.why
