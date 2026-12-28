@@ -83,6 +83,11 @@ class House:
                               capture_output=True, text=True, encoding="utf-8", timeout=180)
         return json.loads(done.stdout)
 
+    def begin(self, *options: str) -> dict:
+        said = self.helper("start", *options)
+        assert said.get("started"), said
+        return said
+
     def approved(self, *options: str) -> list[str]:
         return [*options, "--approve", self.start(*options)[1]["next_command"].split()[-1]]
 
@@ -178,8 +183,8 @@ def test_a_run_goes_on_by_itself_and_tells_what_it_did(house):
     git(house.root, "branch", "overnight/project")  # The last run's, merged since.
     assert house.start()[1]["may"][0].endswith("commit on overnight/project-2, a new branch from main")
     assert git(house.root, "branch", "--show-current") == "main"
-    said = house.helper("start", *house.approved())
-    assert said["started"] and "overnight stop" in said["stop_command"], said
+    said = house.begin(*house.approved())
+    assert "overnight stop" in said["stop_command"], said
     assert house.over(), house.state
     assert house.state["ended"]["how"] == "complete" and [entry["unit"] for entry in house.state["rounds"]] == [AUTH, BILLING]
     assert git(house.root, "log", "-2", "--format=%s").splitlines() == [f"feat: build {BILLING}", f"feat: build {AUTH}"]
@@ -195,7 +200,7 @@ def test_a_killed_run_goes_on_with_the_session_that_outlived_it(house):
     gate = house.hosts / "gate"
     gate.touch()
     go = house.approved()
-    house.helper("start", *go)
+    house.begin(*go)
     assert wait_until(house.calls)
     os.kill(house.state["pid"], signal.SIGTERM)
     assert wait_until(lambda: forge().unattended.running(house.root) is None)
@@ -205,7 +210,7 @@ def test_a_killed_run_goes_on_with_the_session_that_outlived_it(house):
     section = unit / "sections" / f"{SECTION}.md"
     section.write_text(section.read_text(encoding="utf-8") + "\nCommand: `node other.js`\n", encoding="utf-8")
     assert house.start("--hours", "3", *go)[1]["error_code"] == "approval-required"
-    assert house.helper("start", *go)["started"]
+    house.begin(*go)
     gate.unlink()
     assert house.over() and house.state["ended"]["how"] == "complete"
     assert [entry["how"] for entry in house.state["rounds"]] == ["finished", "finished"] and len(house.calls()) == 2
@@ -215,7 +220,7 @@ def test_a_killed_run_goes_on_with_the_session_that_outlived_it(house):
 def test_a_run_is_stopped_together_with_its_session(house):
     (house.hosts / "gate").touch()
     go = house.approved()
-    house.helper("start", *go)
+    house.begin(*go)
     assert wait_until(house.calls)
     assert "is going on here already" in house.helper("start", *go)["error"]
     other = house.root / "other"
@@ -454,7 +459,7 @@ def test_what_git_ignored_before_the_last_run_has_to_be_settled_before_the_next(
     (house.root / ".gitignore").write_text("*.lock\n.env\n", encoding="utf-8")
     commit(house.root, "Ignore")
     (house.root / ".env").write_text("MODE=mine\n", encoding="utf-8")
-    assert house.helper("start", *house.approved())["success"] and house.over()
+    assert house.begin(*house.approved()) and house.over()
     (house.project / BILLING / "status.json").unlink()
     (house.root / ".gitignore").write_text("*.lock\n", encoding="utf-8")  # As a session may have left it.
     git(house.root, "commit", "-q", "-a", "-m", "More to do")
@@ -465,10 +470,48 @@ def test_what_git_ignored_before_the_last_run_has_to_be_settled_before_the_next(
     assert house.start()[1]["error_code"] == "approval-required"
 
 
+def test_a_run_that_is_over_before_anyone_looks_has_begun(house, monkeypatch):
+    agreed = house.approved()
+    monkeypatch.setattr(house.runtime.unattended, "LOOK", 100)  # So the first look at its lock waits until it is over.
+    code, said = house.start(*agreed)
+    assert code == 0 and said["started"] and said["ended"] == house.state["ended"]["how"] == "complete", said
+    assert "overnight report" in said["next_command"]
+
+
+def test_a_start_tells_its_own_run_from_the_last_one(house, monkeypatch):
+    agreed = house.approved()
+    house.begin(*agreed)
+    assert house.over()
+    spawn, storage, path = house.runtime.headless.spawn, house.runtime.storage, house.root / ".git/nicodeen/overnight/run.json"
+
+    def ends_the_last(*args):  # As a run first does whose time was up right after the command had looked: the last one was cut off.
+        storage.write_json(path, {**house.state, "ended": {**house.state["ended"], "how": "stopped"}})
+        return spawn(*args)
+
+    def over_at_once(*_):  # In a container, where every run gets the same pid.
+        storage.write_json(path, {**house.state, "started_at": "2026-12-26T00:00:00+00:00"})
+        return subprocess.Popen([sys.executable, "-c", ""])
+    for begins in (ends_the_last, over_at_once):
+        (house.project / BILLING / "status.json").unlink()
+        commit(house.root, "More to do")
+        monkeypatch.setattr(house.runtime.headless, "spawn", begins)
+        said = house.start(*agreed)[1]
+        assert said.get("started") and said.get("ended") in (None, "complete"), said
+        assert house.over() and house.state["ended"]["how"] == "complete"
+
+
+def test_a_run_that_never_began_tells_what_it_said(house, monkeypatch):
+    agreed, broken = house.approved(), house.hosts / "broken.py"
+    broken.write_text("raise SystemExit('no such luck')", encoding="utf-8")
+    monkeypatch.setattr(house.runtime.overnight_start, "CLI_PATH", broken)
+    code, said = house.start(*agreed)
+    assert code == 1 and said["error"] == "The run did not begin: no such luck", said
+
+
 def test_a_start_with_other_options_ends_the_run_that_was_cut_off(house):
     gate = house.hosts / "gate"
     gate.touch()
-    house.helper("start", *house.approved())
+    house.begin(*house.approved())
     session = house.root / ".git/nicodeen/overnight/rounds/0001"
     assert wait_until((session / forge().headless.SEEN).is_file)  # Until then its files are its own, though it says nothing.
     os.kill(house.state["pid"], signal.SIGTERM)
@@ -477,7 +520,7 @@ def test_a_start_with_other_options_ends_the_run_that_was_cut_off(house):
     assert "A session of the last run is still at work" in house.helper("start", *other)["error"]
     gate.unlink()
     assert wait_until(lambda: not forge().headless.running(session))
-    assert house.helper("start", *other)["started"] and house.over()
+    assert house.begin(*other) and house.over()
     before = json.loads((house.root / ".git/nicodeen/overnight/previous/run.json").read_text(encoding="utf-8"))
     assert before["ended"]["said"] == "another run took its place" and before["rounds"][0]["state"] == "done"
     assert house.state["ended"]["how"] == "complete" and [entry["unit"] for entry in house.state["rounds"]] == [BILLING]
@@ -528,7 +571,7 @@ def test_a_key_that_signs_commits_has_to_stay_open(house):
     git(house.root, "config", "commit.gpgsign", "true")
     git(house.root, "config", "gpg.program", str(signs))
     assert "Commits are signed here, so your key has to stay unlocked until it ends." in house.start()[1]["notes"]
-    house.helper("start", *house.approved())
+    house.begin(*house.approved())
     assert house.over() and "\ngpgsig " in git(house.root, "cat-file", "commit", "HEAD")
 
 
@@ -551,7 +594,7 @@ def test_the_policy_decides_whether_sessions_may_publish(house):
 
 def test_a_changed_policy_needs_the_users_yes_again(house):
     go = house.approved()
-    house.helper("start", *go)
+    house.begin(*go)
     assert house.over()
     (house.project / BILLING / "status.json").unlink()
     config(house.root, {"security": "decide"})
@@ -725,7 +768,7 @@ def test_a_session_gets_its_rules_from_the_run(house):
 def test_a_session_whose_guard_stays_silent_is_ended_at_once(house):
     (house.hosts / "tool").touch()
     (house.hosts / "gate").touch()  # It would go on, and on.
-    house.helper("start", *house.approved())
+    house.begin(*house.approved())
     assert house.over() and house.state["ended"]["how"] == "error", house.state
     assert "did not call this run's guard" in house.state["ended"]["said"] and len(house.state["rounds"]) == 1
     (house.hosts / "gate").unlink()
@@ -742,7 +785,7 @@ def test_what_git_cannot_bring_back_is_named_before_the_run_and_after_it(house):
     assert any("Git ignores 1 file that it could not bring back: data/orders.json. " in note for note in house.start()[1]["notes"])
     gate = house.hosts / "gate"
     gate.touch()
-    house.helper("start", *house.approved())
+    house.begin(*house.approved())
     assert wait_until(house.calls)
     (house.root / "data/orders.json").write_text("[]", encoding="utf-8")
     gate.unlink()
@@ -766,7 +809,7 @@ def test_what_cannot_be_copied_is_named_and_stops_no_run(house, tmp_path):
     try:
         notes = " ".join(house.start()[1]["notes"])
         assert all(said in notes for said in ("data/link (a link)", "data/shut/ (not readable)", "secret.key (not readable)"))
-        house.helper("start", *house.approved())
+        house.begin(*house.approved())
         assert house.over() and house.state["ended"]["how"] == "complete"
         assert set(house.state["unsaved"]["taken"]) == {"data/kept.json"}
         assert set(house.helper("report")["not_copied"]) == {"data/link", "data/shut/", "secret.key"}

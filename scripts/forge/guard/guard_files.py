@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from ..core import policy as _policy
 from .guard_config import runtime
-from .guard_context import Context, names_same_file, once
+from .guard_context import Context, anchor, names_same_file, once
 
 _PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"  # Windows' default.
 
@@ -89,16 +89,22 @@ def changes_guard(context: Context, path: str) -> str | None:
     return "a file Windows would run as the guard's interpreter" if starts_guard(context, path) else None
 
 
+def _missing(context: Context, path: str) -> dict[str, int]:
+    """A path as written and through its links, each with how many of its names lie below the nearest existing folder."""
+    return {way: len(anchor(context, way)[1]) for way in (path, context.resolve(path, None, follow=True) or path)}
+
+
 def changes_copy(context: Context, path: str) -> str | None:
     """What a write to `path` would change about the copies of nicodeen in the hosts' plugin caches, whose newest one an
     installed guard starts: the path lies among them, as written or through a link, or is a folder of the cache above
     them."""
     if not _copies(context) or context.remote(path):
         return None
-    followed = context.resolve(path, None, follow=True) or path
-    lineage = dict.fromkeys([*context.lineage(path), *context.lineage(followed)])
+    ways = _missing(context, path)
     for copies in _copies(context):
-        if any(names_same_file(context, folder, copies) for folder in lineage):
+        below = max(_missing(context, copies).values())  # Folders that lie further below an existing one can't be the same.
+        if any(names_same_file(context, folder, copies) for way, missing in ways.items()
+               for folder in context.lineage(way)[max(0, missing - below):]):
             return f"a copy of {_policy.PRODUCT} the guard may start"
         if any(names_same_file(context, path, folder) for folder in context.lineage(copies)[1:4]):
             return f"a folder above the copies of {_policy.PRODUCT} the guard may start"

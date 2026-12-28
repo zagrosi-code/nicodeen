@@ -16,7 +16,7 @@ LOCAL_HOST = re.compile(rf"{LOOPBACK}|0\.0\.0\.0|host\.docker\.internal"
 LIKELY_HOST = re.compile(r"(?!.*(?:prod|production|prd|staging|(?<![a-z])live)(?![a-z]))(?:/(?!cloudsql/).*|[a-z][\w-]*(?:\.local)?)", re.IGNORECASE)
 # An address, and what follows the name and password in it. Some tools let a password hold a `?` or a `/`, unless a port stands before it.
 URL = r"(?s)(?P<java>jdbc:(?:[\w+.-]+:)*)?(?P<scheme>[a-z][\w+]*)://(?P<body>(?:(?:[^:/@[]*:(?!\d+[,/])[^@]*|[^/@]*)@)?(?P<rest>.*))"
-PAIR = r"(\w+)\s*=\s*(?:'((?:[^'\\]|\\.)*+)|((?:[^\s\\]|\\.)*+))"  # One of PostgreSQL's `host=… dbname=…`.
+PAIR = r"\b(\w++)\s*+=\s*(?:'((?:[^'\\]|\\.)*+)|((?:[^\s\\]|\\.)*+))"  # One of PostgreSQL's `host=… dbname=…`.
 ASKED = frozenset({"host", "hostaddr", "service"})  # Those that tell it where to connect.
 STORES = r"(?!sqlite|file).*"  # Whatever a client connects to.
 DATABASES = r"(?:prisma|(?:prisma\+)?(?:postg\w+|pgsql|cockroach\w*|timescale\w*|redshift|mysql\w*|mariadb|trilogy|mssql\w*|sqlserver|mongodb|libsql))(?:\+\w+)?"

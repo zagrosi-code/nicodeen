@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from functools import cache
 
 from .guard_git import GitCall
 from .shell_options import option_pairs
@@ -53,6 +54,7 @@ REWRITERS = {  # Per command: short options taking a value, long ones taking a v
 GIT_RM_ALIASES = {"-n": "--dry-run", "-f": "--force"}
 
 
+@cache
 def negatable(*names: str) -> tuple[str, ...]:
     """Long options with the other form Git reads for each: `--no-NAME` for NAME, and NAME for `--no-NAME`."""
     return tuple(dict.fromkeys(form for name in names for form in (
