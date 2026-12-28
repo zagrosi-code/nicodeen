@@ -3,7 +3,7 @@
 # BEGIN TEST MANIFEST
 TEST_MANIFEST = {
     "adopt_support.py": "7b52be72a5c3abb5de66f030a34c7115ca11c34582ccc9d18cba5fa335185da0",
-    "attestation_support.py": "d745bb9513a4ade9b79e11bee6b19c09e6d2f2a6e5eba47a7abde8548f6a875a",
+    "attestation_support.py": "22dfb299c41d09f4b767749ee6e876960d0f4f07af3098b832c53301d8e8646e",
     "carried_support.py": "c553239592116c90dd307f699042822200e71a6494e8d3a4a75ab16db7bee26e",
     "conftest.py": "d1299a2c4d781ffd8aa1547c9d384e43eb7d24295539b2c23ee7a49a3740b710",
     "design_support.py": "c2ba5e3e284ab5980c7a6df17a45401c661752903647eb4c1f4eb334af12210f",
@@ -88,7 +88,7 @@ TEST_MANIFEST = {
     "test_detached_resources.py": "55bde4407ab2e037688099a0e3444071cd80abf5f0d149d61b0df8eb8843b78d",
     "test_detached_setup.py": "d41741ee9ad55f7ea611b7f4f7aa0693520f3a0ed08845403fe0ed8b72cfa570",
     "test_differential_check.py": "1d5eed12515dcd005bcbddf39ebfa25ab1fc7a8b84abf0c9085aa724fbc2f328",
-    "test_direct.py": "fea636600b5d2740e946ff5e649c2bf38367981695e92adec4c1fb2476429d28",
+    "test_direct.py": "d79413c915a7df47dfba0f3de1e62287f6c5476ddb9b7b48f8470d2be781489b",
     "test_direct_routing.py": "5f5df2f78ca1696f8a260e86133cda874528c73895376a4e5b9c5111cb8b458a",
     "test_direct_trials.py": "58eb467db4ba289ac9a94d1ea6ec92b87ba957ff1efc3eeeca9ece7153aa643a",
     "test_directory_observations.py": "8a444d00cf2273f5e32f0722de4efe23b008e22e325ac8c5f431f2f62e2692fa",
@@ -143,7 +143,7 @@ TEST_MANIFEST = {
     "test_install_config_safety.py": "36590afa78055dc5d151346bedf486acecde17537e4c77da103b1e36dc69fb65",
     "test_installation.py": "6f2ad36ac27ed1ff7b15b3da8a910a6cd03085f20ce9df0ee27745aed0ed1fec",
     "test_installation_contract.py": "2718e26b46b965a0442313c240cefd71abfe0c8718aceb39b5d472198b696f2b",
-    "test_integrity.py": "677834498701cca39bc657fdde2bf1d9bc4e5d8724b9723b9a76e88bfdbb17e9",
+    "test_integrity.py": "b456136e5404d969c65aa051d64d7548be00c1b5cf5b905832ca71fd96521f7f",
     "test_intent_blame.py": "29ee742bd8a52dc5f2fd4a3133a91af00de55722b88484d510a5488260647dfc",
     "test_interview.py": "1a42006678a45d36068c8e5743340c11df3526b8a540f124b274ec84978884f6",
     "test_invoice_contract.py": "a78e5abb2e7f3bc8fcc7304b1303f5dd3febed403840c9c59df69b0575ff9488",

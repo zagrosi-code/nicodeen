@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from attestation_support import read_only_git
+from attestation_support import init_quiet_git, read_only_git
 from forge_test_helpers import ROOT
 from runtime_support import load_runtime
 from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
@@ -48,7 +48,7 @@ def workspace(tmp_path):
     (root / "src/labels.py").write_text("def trim(value):\n    return value\n")
     (root / "README.md").write_text("# Labels\n")
     (root / ".gitignore").write_text("__pycache__/\n")
-    git(root, "init", "-q")
+    init_quiet_git(root)
     git(root, "add", "-A")
     git(root, "commit", "-qm", "Base")
     return root
