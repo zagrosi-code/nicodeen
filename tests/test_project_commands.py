@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
@@ -921,19 +922,29 @@ def test_a_capture_names_a_target_that_is_gone(tmp_path: Path, git: bool, file: 
     assert result.returncode == 1 and error.endswith(f"{gone.value.strerror}: {str(target)!r}"), error
 
 
+@pytest.fixture
+def capture_root(tmp_path: Path) -> Iterator[Path]:
+    # With an unreadable cwd, macOS can spend Git's whole timeout scanning the user's temp folder in getcwd.
+    if sys.platform == "darwin":
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            yield Path(folder).resolve()
+    else:
+        yield tmp_path
+
+
 @BOUND_BY_PERMISSIONS
 @pytest.mark.parametrize("target", ["top", "top/app"])
-def test_a_capture_names_a_target_it_can_enter_but_not_list(tmp_path: Path, target: str) -> None:
+def test_a_capture_names_a_target_it_can_enter_but_not_list(capture_root: Path, target: str) -> None:
     """Git names the target's own folder from the top of the work tree too, and the top itself '.'."""
-    folder = tmp_path / target
+    folder = capture_root / target
     folder.mkdir(parents=True)
-    git_out(tmp_path / "top", "init", "-q")
+    git_out(capture_root / "top", "init", "-q")
     (folder / "extra.txt").write_text("v1\n", encoding="utf-8")
-    make_plan(tmp_path / "plan")
+    make_plan(capture_root / "plan")
     assert run_raw("implement-setup", "--sections-dir", "plan/sections", "--target-dir", target, "--flight", "off",
-                   cwd=tmp_path).returncode == 0
+                   cwd=capture_root).returncode == 0
     with unreadable(folder, mode=0o311):
-        result = run_raw(*CAPTURE[:4], target, *CAPTURE[5:], cwd=tmp_path)
+        result = run_raw(*CAPTURE[:4], target, *CAPTURE[5:], cwd=capture_root)
     error = json.loads(result.stdout)["error"]
     assert result.returncode == 1 and f"Permission denied: '{folder}'. Make it readable." in error, error
 
