@@ -4,6 +4,9 @@ from pathlib import Path
 import re
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+from urllib.request import urlopen
 
 import pytest
 
@@ -217,7 +220,20 @@ WITHIN = {"token": "<!doctype html>@<p>Open", "folder": "<!doctype html><!--«ol
           "edged": "<!doctype html>@<p>Open", "other": "<!doctype html><p>«Open¦Closed»", "swapped": SAIL.format("«teal¦navy»", "")}
 
 
-# Without the button nobody gets there again after a look that went well. One that a busy browser lost is no such look.
+def test_a_lost_frame_gets_one_retry():
+    # A real browser can lose a frame on either attempt. Control both outcomes here.
+    browser, page = Mock(), SimpleNamespace(status=200, broken="")
+    lost = FORGE.browser.BrowserError("Lost frame")
+    look = Mock(side_effect=[lost, page])
+    assert FORGE.compare_screen._reach(browser, look, "/") is page
+    assert look.call_count == 2
+
+    look = Mock(side_effect=[lost, lost])
+    failure = FORGE.compare_screen._reach(browser, look, "/")
+    assert failure.failed and failure.reason == "Lost frame" and look.call_count == 2
+
+
+# Without the button nobody gets there again after a look that went well.
 @pytest.mark.parametrize(("again", "lost"), [(True, 0), (False, 0), (False, 1)])
 def test_what_a_program_writes_anew_each_time_is_no_other_file(held, monkeypatch, again, lost):
     count, frame, picture, edge = itertools.count(), "<iframe id={0} src={0} {1}></iframe>", "<img id={0} src={0} {1}>", "style='border:«0¦1px solid #888»'"
@@ -230,14 +246,10 @@ def test_what_a_program_writes_anew_each_time_is_no_other_file(held, monkeypatch
         given = dict(zip(WITHIN, rest))
         return lambda path: page + "<button>Next</button>" * (again or number not in seen) if path == "/" else given.get(path[1:], "").replace("@", f"<!--{next(count)}-->")
 
-    seen, looks, look = set(), itertools.count(), FORGE.compare_screen.visit
+    seen, look = set(), FORGE.compare_screen.visit
 
     def visited(browser, address, **more):
-        # A real browser failure already uses the first attempt. Never discard its successful retry.
-        discard = next(looks) < lost
         found = look(browser, address, **more)
-        if discard:
-            raise FORGE.browser.BrowserError("The browser lost a frame.")
         if not found.broken:
             seen.add(1 if address == before else 2)
         return found
@@ -245,7 +257,12 @@ def test_what_a_program_writes_anew_each_time_is_no_other_file(held, monkeypatch
     monkeypatch.setattr(FORGE.compare_screen, "visit", visited)
 
     with server(side(1)) as before, server(side(2)) as now:
+        if lost:
+            # Fetch and discard the first response without a visit. Keep both browser attempts for real frames.
+            with urlopen(now, timeout=10) as response:
+                assert b"<button>Next</button>" in response.read()
         got = FORGE.compare_screen.compare(held, before, now, LAPTOP, {"do": [{"click": "text=Next"}]}, START, whole=True, served=True)
+    assert got.state == "changed", got.why
     edged, unknown = "border none → 1px solid #888888", "may show something else, which nobody could compare"
     told = {"#both": ["drawn differently"], "#other": [unknown, edged]}
     told |= {"#edged": [edged], "#swapped": ["another file under the same name", edged]} if again else {"#anew": [unknown], "#hidden": [unknown], "#edged": [unknown, edged], "#swapped": [unknown, edged]}
