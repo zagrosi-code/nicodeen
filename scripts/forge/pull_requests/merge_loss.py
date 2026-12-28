@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 import functools
 from itertools import accumulate
 import json
-from pathlib import PurePosixPath
 import re
 import tomllib
 from typing import Any
@@ -22,7 +21,7 @@ import warnings
 
 from ..changes import copied_code as _copied_code
 from ..changes import integrity as _integrity
-from ..review import review_map as _review_map
+from ..changes import whose_files as _whose_files
 
 TELLING = 12  # Characters from which a line found in another file counts as moved there.
 LONG = 500  # Characters beyond which a line is generated, not written.
@@ -37,9 +36,6 @@ DEFINED = re.compile(
     r"|(?!(?:if|elif|for|while|switch|case|catch|return|yield|else|new|await|throw|raise|with|using|do|not|and|or|assert|del|delete|print|puts|expect)\b)"
     r"(?:[\w<>\[\],.?*&]+\s+)*(?P<method>[A-Za-z_$][\w$]*)\s*\([^;]*\)[^;(]*\{\s*$"
     r"|(?:public|private|protected|internal|static)\s+(?:[\w<>\[\],.?*&]+\s+)*(?P<signature>[A-Za-z_$][\w$]*)\s*\([^;]*\)\s*$)")
-# Files that a tool writes, beyond the lock files that `review_map` knows.
-MADE = re.compile(r"\.(?:lock|lockb|lockfile|snap|\w+\.map|min\.\w+|(?:g|pb|gen)\.\w+)$|_pb2(?:_grpc)?\.pyi?$|(?:^|/)(?:dist|vendor|node_modules|__generated__)/"
-                  r"|(?:^|/)(?:Package\.resolved|packages\.lock\.json|db/(?:schema\.rb|structure\.sql))$")
 # Strings come first, because the spaces in them count. The apostrophe of `don't` begins none, unlike the quote in `f'…'`.
 SPACES = re.compile(r"""("[^"]*"|(?<!\w\w)'[^']*'|`[^`]*`)|\s+""")
 Changes = dict[str, _integrity.FileChange]  # What became of each file, under its name at the start.
@@ -366,9 +362,9 @@ def unreadable(suffix: str, lines: list[str]) -> str:
     return ""
 
 
-def generated(path: str) -> bool:
-    """Whether a tool writes this file, such as a lock file: it is made anew, not merged."""
-    return PurePosixPath(path).name in _review_map.GENERATED_NAMES or bool(MADE.search(path))
+def generated(path: str, others: _whose_files.Others) -> bool:
+    """Whether a tool writes this file, such as a lock file: it is made anew, not merged. What came from elsewhere by hand may hold changes of the project."""
+    return bool(_whose_files.DUMPS.search(path)) or path in others and not _whose_files.ELSEWHERE.search(path)
 
 
 def _same(change: _integrity.FileChange, new: _integrity.FileChange) -> float:
@@ -391,18 +387,18 @@ def _became(name: str, sides: tuple[_integrity.FileChange | None, ...], result: 
     return now
 
 
-def held(sides: list[Changes], result: Changes, own: set[str] | None) -> tuple[int, list[File], list[File], list[str]]:
+def held(sides: list[Changes], result: Changes, own: set[str] | None, others: _whose_files.Others) -> tuple[int, list[File], list[File], list[str]]:
     """How many lines both sides wrote; the files that are not as Git merges them by itself, when `own` names those; the others that both
     sides changed; and the files that only the merge changed."""
     total, files, clean = 0, [], []
     names = sides[0].keys() | sides[1].keys()
     known = names | {change.path for side in sides for change in side.values()}
-    strays = {name: change for name, change in result.items() if name not in known and change.path not in known and not generated(change.path)
+    strays = {name: change for name, change in result.items() if name not in known and change.path not in known and not generated(change.path, others)
               and (own is None or change.path in own)}
     new = {name: change for name, change in strays.items() if change.status == "A"}
     moved = {change.path for change in result.values() if change.status == "R"}
     for name in sorted(names):
-        if generated(name):
+        if generated(name, others):
             continue
         changes = (sides[0].get(name), sides[1].get(name))
         total += sum(bool(_key(text)) for change in changes if change for hunk in change.hunks for _, text in hunk.added)

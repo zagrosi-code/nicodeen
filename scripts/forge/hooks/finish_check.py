@@ -15,6 +15,7 @@ import os
 import re
 import signal
 import sys
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta, timezone
@@ -41,7 +42,6 @@ OURS = re.compile(rf"(?:^|/)(?:{'|'.join(map(re.escape, _policy.STATE_DIRS))})/"
 WAITING = ("subagent", "teammate", "workflow")  # Work the session waits for; a dev server is a `shell` task.
 TURNS, TURN_AGE = 50, timedelta(days=1)  # The turns noted, and for how long one that was cut short is waited for.
 RIGHT = "it is right as it is, for example because no check is lost or the user asked for it, say why in your answer and stop again."
-WRITTEN = {".css", ".scss", ".sass", ".less", ".sql", ".prisma", ".proto"}  # As code is: by people, not by a check that runs.
 REPORTS = re.compile(r"(?:^|/)(?:coverage|htmlcov|lcov-report|\.nyc_output|playwright-report|test-results)/")
 # Runs that pick their tests by what changed or failed, so that two of them can't be compared by their number of tests.
 PICKS = re.compile(r"--(?:only-?changed|changed\w*|find-?related-?tests|only-?failures|last-failed|failed|lf|sw|stepwise|stale|since"
@@ -207,7 +207,7 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
     # next run may answer otherwise for it, as after a tool that mends the files it complains about.
     wrote = _changed(store, failed["found"], failed["tree"]) or [] if failed else []
     edited = _changed(store, failed["tree"], now) if failed else None
-    stuck = not forced and edited is not None and set(edited) <= set(wrote) and not _code(store, edited)
+    stuck = not forced and edited is not None and set(edited) <= set(wrote) and not _code(store, now, edited)
     if failed and stuck and not wrote:
         answered(now, **failed["answer"])
         return {"systemMessage": f"{_policy.PRODUCT}: {failed['note']}"}
@@ -227,7 +227,7 @@ def _decide(project: _Project, commands: tuple[str, ...], session: str | None, *
     if problem is None:
         # A check may write files of its own, such as snapshots; code that changed meanwhile is somebody's edit, which didn't pass.
         wrote = _changed(store, now, after)
-        own = wrote is not None and not _code(store, wrote)
+        own = wrote is not None and not _code(store, after, wrote)
         passed = after if own else now
         answered(passed, passed=_storage.now_iso(), passed_tree=passed, failing=False, tests={"tree": passed, "ran": tests})
         if own:
@@ -360,19 +360,32 @@ def _apart(store: _undo_store.Store, commit: str | None) -> set[str]:
     return {name for listing in listings for name in _undo_store.split_names(_undo_store.run_git(store.root, *listing))}
 
 
-def _code(store: _undo_store.Store, names: list[str]) -> bool:
+def _code(store: _undo_store.Store, tree: str, names: list[str]) -> bool:
     """Whether somebody wrote code in one of these files."""
     from ..changes import integrity as _integrity
+    from ..changes import whose_files
 
-    return any(PurePosixPath(name).suffix in _integrity.CODE_SUFFIXES | WRITTEN and not _made(store, name) for name in names)
+    ours = _ours(store, tree, names)
+    return any(PurePosixPath(name).suffix in _integrity.CODE_SUFFIXES | whose_files.WRITTEN and ours(name) for name in names)
+
+
+def _ours(store: _undo_store.Store, tree: str, names: list[str]) -> Callable[[str], bool]:
+    """What tells of each of these files whether somebody wrote it here, and no tool did, by all that the tree holds."""
+    from ..changes import whose_files
+
+    def known() -> Iterator[str]:  # Listed only once the name of a folder leaves it open.
+        yield from names
+        yield from _undo_store.split_names(store.git("ls-tree", "-r", "-z", "--name-only", tree))
+
+    others = whose_files.Others(known())
+    return lambda name: not (name in others or whose_files.MIGRATIONS.search(name) or _made(store, name))
 
 
 def _made(store: _undo_store.Store, name: str) -> bool:
-    """Whether a tool wrote this file, by its path or by the header it left."""
-    from ..changes import changed_file
+    """Whether a tool wrote this file, by its folder or by the header it left."""
     from ..testing import changed_sources
 
-    if changed_file.GENERATED.search(name) or REPORTS.search(name):
+    if REPORTS.search(name):
         return True
     try:
         return changed_sources.is_generated(store.root, name, None, None)
@@ -395,7 +408,9 @@ def _weaker(store: _undo_store.Store, commands: tuple[str, ...], since: dict[str
                          "--dst-prefix=b/", "--no-ext-diff", "--no-textconv", since["tree"], now).decode("utf-8", "replace")
     except _undo_store.UndoError:  # The earlier files are past their time.
         return None
-    flags = [flag for flag in _integrity.weakened(diff, set(re.findall(r"[\w:.-]+", " ".join(commands)))) if not _made(store, flag["path"])]
+    flags = _integrity.weakened(diff, set(re.findall(r"[\w:.-]+", " ".join(commands))))
+    ours = _ours(store, now, [flag["path"] for flag in flags])
+    flags = [flag for flag in flags if ours(flag["path"])]
     if moved and flags:
         # The files this turn changed itself differ from the newest commit older than it.
         own = _apart(store, _undo_store.ask_git(store.root, "rev-list", "-1", "--first-parent", f"--before={since['at']}", "HEAD"))

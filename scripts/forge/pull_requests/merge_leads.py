@@ -18,6 +18,7 @@ from typing import Any
 from ..changes import changed_file as _changed_file
 from ..changes import copied_code as _copied_code
 from ..changes import integrity as _integrity
+from ..changes import whose_files as _whose_files
 from ..core import redaction as _redaction
 from . import merge_loss as _loss
 from .merge_case import Case, Git
@@ -179,11 +180,6 @@ class Code:
                    bool(BEHIND.match(text, word.end()) or BEFORE.search(text[:word.start()])) for word in WORD.finditer(text))
 
 
-def _code(path: str) -> bool:
-    """Whether people write this file, in a language whose names can be told."""
-    return PurePosixPath(path).suffix.lower() in _integrity.CODE_SUFFIXES and not _changed_file.GENERATED.search(path)
-
-
 def _brings(text: str) -> bool:
     """Whether a line imports something."""
     return bool(_copied_code.IMPORT.match(text.strip())) or "require(" in text
@@ -282,8 +278,8 @@ class Look:
     """What one side took away or changed, against the other side's new lines."""
 
     def __init__(self, git: Git, case: Case, side: int, changes: list[_loss.Changes], result: _loss.Changes | None, tree: str | None,
-                 files: dict[str, list[str]]):
-        self.git, self.tree, self.result, self.files, self.mine = git, tree, result, files, changes[side]
+                 files: dict[str, list[str]], others: _whose_files.Others):
+        self.git, self.tree, self.result, self.files, self.others, self.mine = git, tree, result, files, others, changes[side]
         self.start, self.commit = case.start, case.sides[side][1]
         self.stands = functools.lru_cache(lambda path: self.using.get(path) or Code(path, git.lines(path, tree)))  # A file in the result.
         # The other side's lines as they stand now, and not what somebody has put right.
@@ -297,8 +293,14 @@ class Look:
             for word in {*WORD.findall(self.using[path].bare[number - 1])} - {_loss.defined(text)[0]}:
                 self.uses[word].append((path, number, text))
 
+    def kept(self, path: str) -> bool:
+        """Whether people of this project look after the file, which nobody does to a migration."""
+        return path not in self.others and not _whose_files.MIGRATIONS.search(path)
+
     def codes(self, commit: str | None, paths: Iterable[str]) -> dict[str, Code]:
-        return {path: Code(path, lines) for path, lines in self.git.read(commit, filter(_code, paths)).items()}
+        """The files among these whose names can be told."""
+        told = [path for path in paths if PurePosixPath(path).suffix.lower() in _integrity.CODE_SUFFIXES and self.kept(path)]
+        return {path: Code(path, lines) for path, lines in self.git.read(commit, told).items()}
 
     @functools.cached_property
     def were(self) -> dict[str, Code]:
@@ -362,7 +364,7 @@ class Look:
         """The files that this side deleted or moved, and that the other side's new lines import."""
         imports = [(at, name) for at in self.written if _brings(at[2]) for name in _imports(at[0], at[2])]
         for path, change in self.mine.items():
-            if change.status in ("D", "R") and not _changed_file.GENERATED.search(path):
+            if change.status in ("D", "R") and self.kept(path):
                 if used := [at for at, name in imports if _meant(name, path, at[0]) and not any(
                         _meant(name, file, at[0]) for file in self.files.get(posixpath.basename(name), ()))]:
                     yield Lead("moved", path, (path, 1, path), used, change.path if change.status == "R" else "")
@@ -377,7 +379,8 @@ def _twins(changes: list[_loss.Changes], result: _loss.Changes | None) -> Iterat
             yield Lead(at[1], at[2], (ours[at], 1, ours[at]), [(theirs[at], 1, theirs[at])])
 
 
-def find(git: Git, case: Case, changes: list[_loss.Changes], result: _loss.Changes | None, tree: str | None) -> list[dict[str, Any]]:
+def find(git: Git, case: Case, changes: list[_loss.Changes], result: _loss.Changes | None, tree: str | None,
+         others: _whose_files.Others) -> list[dict[str, Any]]:
     """The leads, given both sides' changes, what became of these (None before the merge), and the tree that holds the result, "" for the index
     or None for the files on disk."""
     files: dict[str, list[str]] = defaultdict(list)  # By the last part of what an import calls them.
@@ -385,7 +388,7 @@ def find(git: Git, case: Case, changes: list[_loss.Changes], result: _loss.Chang
         files[posixpath.basename(_stem(path))].append(path)
     found: dict[tuple[str, str, str], tuple[int, Lead]] = {}
     for side in (0, 1):
-        look = Look(git, case, side, changes, result, tree, files)
+        look = Look(git, case, side, changes, result, tree, files, others)
         for lead in chain(look.names(), look.definitions(), look.files_gone(), _twins(changes, result) if side == 0 else ()):
             found.setdefault((lead.kind, lead.name, lead.used[0][0]), (side, lead))
     return [{"kind": lead.kind, "name": lead.name, "by": case.sides[side][0], "at": f"{lead.was[0]}:{lead.was[1]}", "used_by": case.sides[1 - side][0],

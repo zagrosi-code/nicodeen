@@ -92,19 +92,18 @@ packages than the lockfile's are installed: the checks would then prove nothing.
 ## What it reads, and whom it asks
 
 It reads the lockfiles of npm, pnpm, Yarn, Bun, uv, Poetry, PDM and Pipenv, requirements files and
-workspaces. Without a lockfile nobody knows which versions you have, and it says so, as it does for
-packages of Cargo, Go and others, which it can't look up.
+workspaces. It names a missing lockfile, and packages of Cargo, Go and others, which it can't look up.
 
 Names and versions of public packages go to npm or PyPI and the vulnerability database
 [OSV](https://osv.dev). A name that your settings, lockfiles or workflows tie to a private registry or
 scope stays here and is listed as not checked. If such a registry also passes public packages on, say
 which ones are public. [Files and privacy](/files-and-privacy#what-it-sends-and-when) has the rest.
 
-Before an install, what came along is checked in the lockfile. Locking a Python package that has only its
-source runs its setup code, so nicodeen checks such packages first.
+Locking a Python package that has only its source runs its setup code, so nicodeen checks such packages
+first.
 
-“Fine” is no promise. Nobody knows of new malware until someone finds it, so a version less than a
-day old always says “look first”.
+“Fine” is no promise. Nobody knows of new malware until someone finds it, so a version under a day old
+always says “look first”.
 
 ## Look yourself
 
@@ -116,11 +115,18 @@ python3 "$helper" packages outdated --pretty
 python3 "$helper" packages upgrade next --to 15 --pretty
 ```
 
-`--changed` checks what your branch added or moved; what was true of the version before too, such as its
-licence, is only noted. It also names a Dockerfile, script or workflow that may install something else now,
-but it follows a variable only inside one file. Where another, such as `compose.yml` or `.env`, says what to
-install, look yourself.
+`--changed` checks what your branch added or moved; what was true before is only noted. It names each
+Dockerfile, script or workflow that may install something else now, and the line elsewhere that decides it.
+Where it isn't sure that a command gets the new value, look at both:
 
-Exit code 0 means every package it saw is fine, so a CI job can use it; let `actions/checkout` fetch the
-whole history (`fetch-depth: 0`), since it compares with where the branch began. For a push to `main`, add
-`--base HEAD^`. Answers are kept for six hours, with their date shown; `--fresh` asks again.
+```text
+versions.env:1 changes RUFF, by which setup.sh:2 installs (`pip install ruff==$RUFF`)
+.env:2 changed, and Dockerfile:3 installs by what may come from there (`pip install $TOOLS`)
+```
+
+It can't see your CI service's settings, `mise.toml`, `.envrc`, Helm values, your own workflow by its full
+name, or what code hands to pip or npm.
+
+Exit code 0 means every package it saw is fine. In CI, let `actions/checkout` fetch the whole history
+(`fetch-depth: 0`), and for a push to `main`, add `--base HEAD^`. Answers are kept six hours;
+`--fresh` asks again.

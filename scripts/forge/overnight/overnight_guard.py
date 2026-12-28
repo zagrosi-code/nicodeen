@@ -100,6 +100,11 @@ def runs(root: Path, command: list[str], start: Path, others: Sequence[Path] | N
         return [(command, [], None)]
 
 
+def _shown(command: str) -> str:
+    """A command as the session and the morning's report name it: word for word, as `--allow` takes it, but for a long one."""
+    return _redaction.redact(command) if len(command) <= 200 else _wording.brief(command, 200)
+
+
 def refused(context: Context) -> Iterator[tuple[str, str]]:
     """Why this call is beyond the run, and what to do instead: one pair for each reason."""
     if (approved := _unattended.approval()) is not None:
@@ -184,7 +189,7 @@ class Night:
                 yield NOWHERE
             elif place and (not self.context.inside(place, self.root) and not self.context.in_temp(place, strict=False)
                             or self._among(self.others, place)):
-                yield Beyond(shlex.join(filter(None, words)), f"that command was approved for {self.root}, not for {place}", "run it there")
+                yield Beyond(_shown(shlex.join(filter(None, words))), f"that command was approved for {self.root}, not for {place}", "run it there")
             if shell.program == "git" and not part:
                 yield from self._git(shell, approved)
         elif shell.program == "git":
@@ -194,7 +199,7 @@ class Night:
         elif not (self._boxed(words) or not words or _known(shell, words[0]) or self._is_helper(shell, words) or words in OWN_VERSION
                   or len(words) == 2 and words[1] in VERSION and shell.program == words[0]):
             first = self._begins(words)
-            shown = _guard_data.emptied([*filter(None, words)], self._reads(shell)) or _redaction.redact(
+            shown = _guard_data.emptied([*filter(None, words)], self._reads(shell)) or _shown(
                 _wording.pretty_command([word or "…" for word in words[:first + 3]]))
             unclear = first and any(word is None or _words.NEXT in word for word in _given(shell, words, first)[first:])
             yield Beyond(shown, f"`{shown}` is not among the commands approved for this run: {_unattended.listed(self.allowed)}",
@@ -211,14 +216,15 @@ class Night:
 
     def _approved(self, shell: Shell, words: list[str | None]) -> list[str]:
         """The words of the approved command that covers this one, or none."""
-        decisions, reads, here = self.approved["decisions"], self._reads(shell), self.context.folder(shell)
+        here = self.context.folder(shell)
         for command in self.allowed:
-            if _unattended.covers(command, _given(shell, words, len(command)), decisions, reads):
-                return command
             folder, inner = _words.in_folder(command)
-            if folder and here is not None and _unattended.covers(inner, _given(shell, words, len(inner)), decisions, reads) and (
-                    self.context.key(here) == self.context.key(self.context.resolve(folder, self.root, follow=True) or "")):
-                return inner
+            there = folder and here is not None and (
+                self.context.key(here) == self.context.key(self.context.resolve(folder, self.root, follow=True) or ""))
+            for whole in [command, inner] if there else [command]:
+                if words[:len(whole)] == whole and _unattended.covers(whole, _given(shell, words, len(whole)), self.approved["decisions"],
+                                                                      self._reads(shell)):
+                    return whole
         return []
 
     def _reads(self, shell: Shell) -> list[str]:

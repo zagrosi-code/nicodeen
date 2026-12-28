@@ -1109,7 +1109,7 @@ def test_a_check_that_comes_asks_again_about_what_it_covers_and_one_that_goes_ab
     assert sheet(**ANSWERS)["complete"]
     assert sheet(files)["changed"] == asked
     assert sheet(**ANSWERS)["complete"]
-    changed = {name: text.replace("requireAdmin", "requireUser").replace("user?.staff", "user").replace("get_current", "get_optional_current") for name, text in files.items()}
+    changed = {name: text.replace("requireAdmin", "requireUser").replace("user?.staff", "user").replace("get_current_user", "get_current_admin") for name, text in files.items()}
     assert sheet(changed)["changed"] == [DELETE, GET]
     assert sheet(**ANSWERS)["complete"]
     assert sheet({**dict.fromkeys(files, ""), **APP})["changed"] == [DELETE, GET]

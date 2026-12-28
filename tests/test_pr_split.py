@@ -118,8 +118,9 @@ def test_a_check_that_never_passed_or_ran_nothing_proves_nothing(repo):
 def test_a_check_that_mends_a_step_first_proves_nothing(repo):
     """Such as a formatter, however many files it mends: what passed then is in no commit. A file of its own is no change."""
     many = {f"src/{'long_name_' * 6}{number}.py": "x = 1\n" for number in range(250)}
-    step(repo, "whole", "main", MONEY | CART | many)
-    step(repo, "one", "main", MONEY | many)
+    files = many | {"build/steps.py": "x = 1\n"}  # Ownership needs the whole listing, beyond the rehearsal log limit.
+    step(repo, "whole", "main", MONEY | CART | files)
+    step(repo, "one", "main", MONEY | files)
     step(repo, "two", "one", CART)
     neat = "[path.write_text(path.read_text() + '# neat\\n') for path in pathlib.Path('src').glob({})]"
     report = split(repo, "whole", "one", "two", check=python(neat.format("'cart.py'")), code=1)
@@ -197,12 +198,16 @@ def test_a_branch_that_conflicts_with_its_newer_base_is_named(repo):
 
 
 def test_what_a_reviewer_would_read_twice(repo):
-    step(repo, "whole", "main", {"src/rates.py": lines(30, "rate"), "src/keep.py": lines(30), "package-lock.json": lines(30, "two")})
-    step(repo, "one", "main", {"src/rates.py": lines(30, "draft"), "src/keep.py": lines(30), "package-lock.json": lines(30, "one")})
-    step(repo, "two", "one", {"src/rates.py": lines(30, "rate"), "package-lock.json": lines(30, "two")})
+    step(repo, "whole", "main", {"src/rates.py": lines(30, "rate"), "src/keep.py": lines(30), "package-lock.json": lines(30, "two"), "build/steps.py": lines(30, "step")})
+    step(repo, "one", "main", {"src/rates.py": lines(30, "draft"), "src/keep.py": lines(30), "package-lock.json": lines(30, "one"), "build/steps.py": lines(30, "draft")})
+    step(repo, "two", "one", {"src/rates.py": lines(30, "rate"), "package-lock.json": lines(30, "two"), "build/steps.py": lines(30, "step")})
     report = split(repo, "whole", "one", "two")
-    assert looks(report) == [["rewritten"], []] and report["steps"][0]["look_at"][0]["lines"] == 30
-    assert "Step 2 changes or removes 30 lines of src/rates.py that this step writes." in report["steps"][0]["look_at"][0]["text"]
+    assert looks(report) == [["rewritten", "rewritten"], []]
+    rewrites = report["steps"][0]["look_at"]
+    assert {item["path"] for item in rewrites} == {"src/rates.py", "build/steps.py"}
+    for item in rewrites:
+        assert item["lines"] == 30
+        assert f"Step 2 changes or removes 30 lines of {item['path']} that this step writes." in item["text"]
 
 
 def test_lines_that_only_moved_were_not_written_twice(repo):

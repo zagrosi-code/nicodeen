@@ -194,6 +194,53 @@ def test_a_limit_waits_for_somebody(runtime, hosts, tmp_path):
     assert [entry["host"] for entry in (*hosts.log(ONE), *hosts.log(TWO))] == ["claude", "claude", "codex", "codex"]
 
 
+@pytest.mark.parametrize(("workers", "late"), [("1", "free"), ("2", "launch")])
+def test_a_limit_counts_from_the_moment_it_is_there(runtime, hosts, tmp_path, monkeypatch, workers, late):
+    """The first agent ends while the build looks for a host that is free, or before it starts the second one."""
+    repo, real = plan_repo(tmp_path, PAIR), getattr(runtime.parallel_build.Build, late)
+
+    def then_it_ends(at_work, *args, **options):
+        found = real(at_work, *args, **options)
+        until(lambda: ONE not in (stages := at_work.stages()) or stages[ONE].now != "works")
+        return found
+
+    hosts.play(one=["limit", "build"])
+    monkeypatch.setattr(runtime.parallel_build.Build, late, then_it_ends)
+    report = build(runtime, repo, "--host", "claude", "--workers", workers, code=1)
+    assert not hosts.log(TWO) and report["next_action"].startswith("settle these, and then go on with this"), report
+    assert do(runtime, report["decide"][0]["ways"]["go on with Codex from here on"])["state"] == "in"
+
+
+@pytest.mark.parametrize("handed_out", [False, True])
+def test_launch_respects_a_limit_reached_between_workers(runtime, hosts, tmp_path, monkeypatch, handed_out):
+    """The second section is ready, but its only host stopped accepting work during the first launch."""
+    repo = plan_repo(tmp_path, PAIR)
+    launch = runtime.parallel_build.Build.launch
+
+    def after_first(building, worker, *args, **kwargs):
+        result = launch(building, worker, *args, **kwargs)
+        until(lambda: building.stages()[worker.section].now != "works")
+        return result
+
+    hosts.play(one=["limit", "build"])
+    if handed_out:
+        parallel(runtime, repo, "start", "--host", "claude", "--workers", "2")
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.parallel_build.Build, "launch", after_first)
+        report = parallel(runtime, repo, "start", "--launch", "--host", "codex" if handed_out else "claude", "--workers", "2", code=1)
+    assert [row["section"] for row in report["start"]] == [ONE]
+    assert "limit" in report["not_in"][TWO] and not hosts.log(TWO)
+    if handed_out:
+        status = do(runtime, report["next_command"] + " --wait 0", code=1)
+        held = next(choice for choice in status["decide"] if choice["section"] == TWO)
+        assert "resume" in held["ways"]["try again"]
+        do(runtime, held["ways"]["start it with Codex"])
+        assert build(runtime, repo, "--wait", "1")["state"] == "in"
+    else:
+        status = parallel(runtime, repo, "status")
+        assert do(runtime, status["decide"][0]["ways"]["go on with Codex from here on"])["state"] == "in"
+
+
 def test_a_section_stays_with_the_host_it_was_given_to(runtime, hosts, tmp_path):
     """The others go on with those of the build."""
     repo = plan_repo(tmp_path, PAIR)

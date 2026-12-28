@@ -12,7 +12,8 @@ from ..core import tool_files as _tool_files
 from ..core import wording as _wording
 from ..testing import changed_sources as _changed_sources
 from . import integrity as _integrity
-from .changed_file import GENERATED, HASH, MAX_LINE, Changed, Finding, family, shipped_lines, split_lines
+from .changed_file import HASH, MAX_LINE, Changed, Finding, family, shipped_lines, split_lines
+from .whose_files import MIGRATIONS, Others
 
 DEFINITIONS = {
     ".py": re.compile(r"^(?:async )?def (\w+)\("),
@@ -94,14 +95,14 @@ def unused_functions(files: list[Changed], texts: dict[str, bytes]) -> Iterator[
             yield Finding("unused", places[0][0].path, places[0][1], places[0][0].line(places[0][1]))
 
 
-def repeated_code(files: list[Changed], texts: dict[str, bytes], length: int) -> Iterator[Finding]:
+def repeated_code(files: list[Changed], texts: dict[str, bytes], length: int, others: Others) -> Iterator[Finding]:
     """New blocks of `length` lines or more that match code somewhere else, and new functions whose name another file already defines."""
     changed = {file.path: (file, set(file.added)) for file in files}
     sources: dict[str, list[tuple[int, str]]] = {}
     named: dict[tuple[str, str], list[tuple[str, int, set[str]]]] = {}
     for name, data in texts.items():
         suffix = PurePosixPath(name).suffix.lower()
-        if (suffix not in _integrity.CODE_SUFFIXES or suffix == ".pyi" or GENERATED.search(name) or _recognize_tests.is_test_path(name)
+        if (suffix not in _integrity.CODE_SUFFIXES or suffix == ".pyi" or name in others or MIGRATIONS.search(name) or _recognize_tests.is_test_path(name)
                 or _tool_files.in_tool_folder(name) or _changed_sources.GENERATED.search(data[:2000])):
             continue
         text = split_lines(data)

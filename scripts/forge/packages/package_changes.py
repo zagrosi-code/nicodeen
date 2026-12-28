@@ -25,6 +25,7 @@ from . import package_rows as _rows
 from . import package_settings as _settings
 from . import package_sources as _sources
 from . import package_suppliers as _suppliers
+from . import passed_values as _passed
 from . import version_ranges as _ranges
 
 LIMITS = {"constraints", "constraint-dependencies"}  # They only say which versions others may take.
@@ -264,6 +265,7 @@ class _Comparison:
             yield f"{_wording.plural(len(aside), 'file')} in folders for tests or examples changed and {'was' if len(aside) == 1 else 'were'} not read: {_wording.some(aside, 4)}"
         yield from self._gone(ours)
         yield from self._beside([file for file in self.touched if _beside.may(file) and file not in self.now.aside])
+        yield from _passed.news(self.now, self.before, {*self.touched, *self.now.files.fresh} - self.now.requirements.keys(), self.only)
         if copies := [file for file in self.touched if "node_modules" in file.split("/")[:-1] and self.only != "pypi"]:
             folders = sorted({file[:file.index("node_modules/") + 12] for file in copies})
             yield f"{_wording.plural(len(copies), 'file')} that Git tracks in {_wording.some(folders, 3)} changed, and nobody looked at that code"
@@ -284,11 +286,13 @@ class _Comparison:
         """The places that may install something by themselves which none of these files did in the base."""
         names = {row.name for row in (*self.now.wanted, *self.now.held) if row.ecosystem == "npm"}
         programs = functools.cache(lambda: _beside.programs(self.now))
-        brings = functools.partial(_beside.brings, ours=lambda word: word in names or word in programs())
+        lists = {posixpath.basename(file) for file in self.now.requirements}
+        brings = functools.partial(_beside.brings, ours=lambda word: word in names or posixpath.basename(word) in lists or word in programs())
         found = {file: {sign: place for sign, place in brings(self.now, file).items() if not self.only or sign[0] in ("", self.only)} for file in files}
         new = {sign for signs in found.values() for sign in signs}
+        self.before.ahead.update(files)
         for file in sorted(files, key=lambda file: not found[file]):
-            if new:  # Each look at the base is a call of Git.
+            if new:
                 new -= brings(self.before, file).keys()
         if places := [f"{file}{place}" for file, signs in found.items() for place in dict.fromkeys(place for sign, place in signs.items() if sign in new)]:
             yield f"{_wording.some(places, 4)} may install other packages now, which are not read here"

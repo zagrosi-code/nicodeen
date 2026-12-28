@@ -80,7 +80,7 @@ CONTAINED = re.compile(r"-[diqtPT]*[^-diqtPT]|--(?!(?:build|detach|init|interact
 STEERS = re.compile(rf"{MARKER}|PATH|CDPATH|TMPDIR|TE?MP|(?:LD|DYLD)_\w+", re.I)
 # The options that say where a command works, and what it writes, clears away or writes beside. What it only reads has other names.
 PLACES = ("target_dir", "planning_dir", "project_dir", "path", "file", "sections_dir", "examples_dir", "staging", "implementation_root",
-          "out", "output", "output_dir", "predicate_output", "export", "catalog", "bundle", "retry_of")
+          "out", "output", "output_dir", "predicate_output", "export", "bundle", "retry_of")
 # These only look, and write at most a report into the plan they name: the helper starts them itself, some in its own folder.
 GATES = _policy.LOCAL_GATE_COMMANDS | {"gate-batch", "implementation-drift", "patch-scope", "report"}
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.

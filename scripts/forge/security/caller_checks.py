@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import itertools
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..core import redaction as _redaction
 from ..testing import line_mutants as _line_mutants
-from .scanned_code import hashed, short_code
+from .scanned_code import Code, blanked, hashed, short_code
 
 CHANGES = re.compile(r"POST|PUT|PATCH|DELETE|ALL|action|mutation|command|form|message|onRequest|createServerFn", re.IGNORECASE)
 
@@ -46,25 +48,27 @@ _TURNS_AWAY = (
     r"\b(?i:log_?in|jwt|token|auth|roles?|permissions?|admin|staff|staff_member|superuser|api_?key|scopes?|user|session|access|member|owner|verified|mfa|otp)(?:_required|Required)\b",
     r"\b(?i:admin|auth|user|member|owner|staff|login|logged_?in|signed_?in)s?(?:_only|Only)\b|\bprotect(?:Route)?\b|\brestrictTo\b|\buser_passes_test\b|\bpermission_(?!classes\b)\w+",
     rf"\b(?:Login|Permission|UserPassesTest|Access)\w*Mixin\b|\bpermission_classes\s*[=(]\s*[\[(]*\s*[\w.]+|\bUseGuards\((?!\s*(?:(?:new\s+)?{_OTHER_GUARD}(?:\s*\(\s*\))?\s*(?:,\s*|(?=\))))*\))[^()\n]*|\b(?=[A-Z]\w*Guard\b)(?!{_OTHER_GUARD})(?=\w*{_WHO})\w+",
-    r"\bjwt\.verify\b|\bjwt\.decode\([^(){}]*,(?!\s*\{)|\bjwt_?[vV]erify\b|\b(?:express|koa)?[jJ]wt\(\s*\{|\b[bB](?:earer|asic)_?[aA]uth\b|\b(?:clerk|authkit)Middleware\b|\bgetToken\(\s*\{[^}]*\breq\b",
+    r"\bjwt\.verify\b|\bjwt\.decode\([^(){}]*,(?!\s*\{)|\bjwt_?[vV]erify\b|\bexpress[jJ]wt\(|\b(?:koa)?[jJ]wt\(\s*\{|\b[bB](?:earer|asic)_?[aA]uth\b|\b(?:clerk|authkit)(?:Middleware|Proxy)\b|\bgetToken\(\s*\{[^}]*\breq\b",
     r"\bconstruct_?[eE]vent\w*|\b(?:wh|svix|receiver|[wW]ebhooks?)\.(?:verify|unwrap)\b|\btimingSafeEqual\b|\bcompare_digest\b|\bConstantTimeCompare\b|\bhmac\b",
     r"\b(?i:protected|admin|authed|authenticated|private|user|member|org\w*|owner|staff|secure|signed_?in|logged_?in)_?[pP]rocedure\b|@[\w.]+\([^\n]*\bauth\s*=\s*(?!None\b)\w",
     r"\bHTTP(?:Bearer|Basic|Digest|AuthorizationCredentials)\b|\bAPIKey(?:Header|Query|Cookie)\b|\b[oO][aA]uth2_?\w*[sS]cheme\b",
     r"\b(?:Depends|Security)\(\s*(?!\w*(?i:service|repo|store|manager|dao|crud|settings|use_?case|db\b))(?:\w+\.)*\w*(?i:user|auth|admin|token|permission|role|login|principal|identity|api_?key|owner|member)\w*",
-    r"\bdependencies\s*=\s*\[(?:\s*\w+\s*,)*\s*\w*(?i:auth|token|permission|principal|identity|api_?key)\w*(?:\s*,\s*\w+)*\s*\]",  # `dependencies=[ServiceToken]`
+    r"\bdependencies\s*=\s*(?:\[(?:\s*\w+\s*,)*\s*\w*(?i:auth|token|permission|principal|identity|api_?key)\w*(?:\s*,\s*\w+)*\s*\]|(?!(?i:\w*(?:limit|optional|public|unauth|author(?!i))|_*no_))(?:\w+\.)*\w*(?i:auth|permission|principal|signed_?in)\w*\b(?![\w.(]))",  # `dependencies=[ServiceToken]`, `dependencies=AUTH_DEPENDENCIES`
     # It refuses someone. A comparison with 401 is about another server's answer.
     r"(?<![=!<>]= )(?<![=!<>]=)\b401\b|\bHTTP_401_\w+|\b(?!reject|IsErr[A-Z]|(?i:check|verify|handle))\w*(?i:unauthori[sz]ed|unauthenticated|not_?authenticated)\w*")
 _REFUSES = r"(?<![=!<>]= )(?<![=!<>]=)\b403\b|\bHTTP_403_\w+|\b(?!reject|IsErr[A-Z])\w*(?i:forbidden|access_?denied|permission_?denied)\w*"  # For any reason.
 # What refuses where nobody has to be signed in: `!isAdmin(user)`, `if (!user) throw redirect("/")`, `if not request.user: raise PermissionDenied`. The statement behind
-# such a question sends whoever asks to another address or answers with 403.
+# such a question sends whoever asks to another address or answers with 403. A name in capitals is a setting.
 _SENDS_OFF = (r"\s*\{?\s*(?:(?:throw|raise)\s+(?:new\s+)?(?:\w+\.)*\w*(?:[aA]uth|[pP]ermission|[dD]enied|[fF]orbidden)|(?:(?:return|throw|raise|await|new)\s+)*(?:\w+\.)*"
-              r"(?:redirect\b|\w*[rR]edirect\(|\w*Forbidden\(|\w+\((?=(?:[^()]|\([^()]*\))*?\b(?:HTTP_403_|403\b))))")
+              r"(?:redirect\b|\w*[rR]edirect(?:Response)?\(|\w*Forbidden\(|\w+\((?=(?:[^()]|\([^()]*\))*?\b(?:HTTP_403_|403\b))))")
 _DENIES = (r"(?:(?<!!)!\s*|\bnot\s+)(?:\(\s*)?(?:await\s+)?(?:\w+\??\.)*(?=\w*(?i:admin|staff|superuser|permission|role|owner|access|member)\w*\()" + _VERB.replace("VERBS", "[iI]s|[hH]as|[cC]an"),
-           rf"\bif\s*\(\s*!\s*(?:\w+\??\.)*(?=\w*{_WHO})\w+(?:\([^()]*\))?[^(){{}};]*\)(?={_SENDS_OFF})",
-           rf"\bif\s+(?:not\s+(?:\w+\.)*(?=\w*{_WHO})\w+[^\n:]*|(?:\w+\.)*(?=\w*{_WHO})\w+\s+is\s+None)(?=:{_SENDS_OFF})")
+           r"\b[aA]uthori[sz]e(?=_|[A-Z])(?!\w*(?i:ur[li]\b|redirect|access_?token|public))\w+\(",
+           rf"\bif\s*\(\s*!\s*(?:\w+\??\.)*(?=\w*{_WHO})(?![A-Z_]+\b)\w+(?:\([^()]*\))?[^(){{}};]*\)(?={_SENDS_OFF})",
+           rf"\bif\s+(?:not\s+(?:\w+\.)*(?=\w*{_WHO})(?![A-Z_]+\b)\w+[^\n:]*|(?:\w+\.)*(?=\w*{_WHO})\w+\s+is\s+None)(?=:{_SENDS_OFF})")
 CHECK, TURNS_AWAY = re.compile("|".join((*_NAMES, *_TURNS_AWAY, _REFUSES))), re.compile("|".join((*_TURNS_AWAY, *_DENIES)))
 # The same in the text of strings: a header, a session's entry or a secret setting that the request is compared with.
 CHECK_TEXT = re.compile("|".join((
+    r"@(?:\w+\.)*requires\((?!\s*[\w.]*(?i:feature|flag)|\s*[\"'](?i:json|html|text|form|files?)\b)[^()\n]*",  # Starlette's scopes: `@requires("edit")`
     r"\b(?:[gG]et|[hH]eaders?|getHeader|META)\s*(?:\(\s*(?:\w+\s*,\s*)?|\[\s*)[\"'`](?i:(?:http_)?authorization|[\w-]*(?:signature|secret|api[-_]key|auth[-_]token))[\"'`]\s*[\])](?!\s*=[^=])",
     r"\b(?:session|cookies?(?:\(\s*\))?\)?)(?:\??\.[gG]et\(|\[)\s*[\"'][\w.-]*(?i:user|id\b|admin|auth|logged|session|token|jwt|sid)\w*[\"'](?!\s*\]\s*=(?!=))",
     r"\b(?:c|ctx|context)\.(?:[gG]et|MustGet)\(\s*[\"'](?i:user\w*|jwtPayload|session\w*|auth\w*|account\w*|claims)[\"']",
@@ -73,13 +77,23 @@ CHECK_TEXT = re.compile("|".join((
 # What says that everyone may call: it is no check, whatever its words.
 PUBLIC = re.compile(r"\b(?:permission|authentication)_classes\s*[=(]\s*[\[(]*\s*(?:(?:\w+\.)*AllowAny\s*,?\s*)?[\])]+"
                     r"|@(?:\w+\.)*(?:Public|IsPublic|AllowAnonymous|SkipAuth\w*|NoAuth\w*|public_route|allow_anonymous|auth_exempt)\b(?:\(\s*\w*\s*\))?"
+                    r"|\bclerkMiddleware\(\s*\)|\bauthkit(?:Middleware|Proxy)\(\s*(?:\)|\{(?![^;]{0,2000}?\benabled\s*:\s*true\b))"  # These only read who has signed in.
                     r"|\b(?:allowUnauthenticated|skipAuth)\s*:\s*true\b|\bAllowAnonymous\(\)|\breturn\s*\[\s*(?:\w+\.)*AllowAny\(\)\s*\]")
 # What lets everyone through as well, though it asks: `getOptionalUser(req)`, `auth.optional` or `Option<Claims>` anywhere, and `auth({ optional: true })`, `jwt({ passthrough: true })`,
 # `Authenticated({ public: true })` or `auth_required = False` in front of the function that answers. In that function `savePost({ public: true })` is about a post.
 _SOMEONE = r"(?i:auth|user|session|login|logged|jwt|token|api_?key|identity|admin)"
-MAYBE = re.compile(rf"\b(?=\w*{_SOMEONE})\w*(?:[oO]ptional|[mM]aybe)\w*|\bauth\??\.\s*[oO]ptional\b|\bOption<\s*(?:\w+::)*(?=\w*(?:{_SOMEONE}|[cC]laims))\w+")
+MAYBE = re.compile(rf"\b\w*{_SOMEONE}(?i:enticat\w+|ori[sz]\w+|_?(?:id|info|context|claims|in_?request|from|or_)\w*)?\((?=[^()\n]*\boptional[\"']?\s*[=:]\s*[tT]rue\b)[^()\n]*|\b(?=\w*{_SOMEONE})\w*(?:[oO]ptional|[mM]aybe)\w*|\bauth\??\.\s*[oO]ptional\b|\bOption<\s*(?:\w+::)*(?=\w*(?:{_SOMEONE}|[cC]laims))\w+")
 OPTIONAL = re.compile(rf"{MAYBE.pattern}|\b(?=\w*{_SOMEONE})\w++\((?=[^()\n]*\b(?:(?:optional|public|passthrough)[\"']?\s*[=:]\s*[tT]rue|required[\"']?\s*[=:]\s*[fF]alse)\b)[^()\n]*"
                       r"|\b(?:(?=\w*(?i:auth|credentials|log_?in|permission|sign_?in))\w++(?<=[rR]equired)|[rR]equires?_?(?i:auth|log_?in|sign_?in)\w*+)[\"']?\s*(?::?=|:)\s*[fF]alse\b")
+# Settings that make a sign-in optional from inside the call that asks for it, each with what may stand in front of it there: `expressjwt({ credentialsRequired: false })`,
+# `passport.authenticate(["jwt", "anonymous"])`. Behind the strategies, `{ failureMessage: "anonymous" }`, that word lets nobody on.
+SETTINGS = tuple((re.compile(setting), re.compile(call), re.compile(front)) for setting, call, front in (
+    (r"\b(?:credentials|auth)Required[\"']?\s*:\s*false\b", r"\b\w*(?i:jwt|auth)\w*\s*\Z", r"[\s\S]*"),
+    (r"[\"'`]anonymous[\"'`]", r"\b(?:\w+\.)*authenticate\s*\Z", r"[^,(){}\[\]]*(?:\[[^(){}\[\]]*)?")))
+OVERRULES = re.compile(r"\.{3}|\b(?:credentials|auth)Required\b")
+HELD = re.compile(r"\b\w*(?i:jwt|auth|authenticate)\s*\(\s*(?:[\"'`][\w-]+[\"'`]\s*,\s*)?(?P<name>[A-Za-z_$][\w$]*)\s*[,)]")  # The same where a constant holds them: `auth(config)`
+# What lets everyone read and asks only whoever changes something, `IsAuthenticatedOrReadOnly`.
+READS = re.compile(r"\b(?:\w+\.)*\w+Or(?:Anon)?ReadOnly\b(?:\(\s*\))?")
 # NestJS's guide writes these guards so that they let everyone pass where no decorator, `@Roles("admin")`, says who may.
 TOLD = re.compile(r"\b(?!\w*(?:[aA]dmin|[oO]wner))\w*(Role|Permission|Scope(?!d)|Polic(?=y|ies)|Abilit(?=y|ies)|[PR]bac)\w*Guard\b")
 _INSIDE = r"[^()\[\]{}]*+"
@@ -123,7 +137,30 @@ def _optional(text: str) -> bool:
     return any(word in text for word in ("ptional", "public", "equire", "aybe", "passthrough", "Option<"))
 
 
-def _blank(match: re.Match[str]) -> str:
+def _settled(code: Code, opening: int, inner: int, setting: re.Match[str]) -> bool:
+    """Whether nothing beside such a setting may say something else: `STRICT ? "session" : "anonymous"`, `Object.assign({ authRequired: false }, own)`, `{ authRequired: false, ...own }`."""
+    beside = "".join(code.flat(at + 1, setting.start()).rpartition(",")[2] for at in (opening, inner))
+    behind = code.flat(setting.end(), min(code.end(inner), setting.end() + 2_000))
+    return not re.search(r"[?(]", beside) and bool(re.match(r"\s*(?:,|\Z)", behind)) and not (code.bare[inner] == "{" and OVERRULES.search(behind))
+
+
+def settings(text: str, suffix: str) -> Iterator[tuple[int, int, str, bool]]:
+    """Where a call stands that asks for a sign-in, what in it says that there need not be one, and whether that is sure."""
+    if any(word in text for word in ("credentialsRequired", "anonymous", "authRequired")):
+        code = Code(text, suffix)
+        for setting, call, front in SETTINGS:
+            done = 0  # Each call is weighed once.
+            for match in setting.finditer(code.text):
+                around = [*itertools.islice(code.around(match.start()), 4)] if match.start() >= done else []
+                for opening in around:
+                    if named := call.search(code.bare, max(0, opening - 80), opening):
+                        if front.fullmatch(code.bare, opening + 1, match.start()):
+                            done = code.end(opening) + 1
+                            yield named.start(), done, match[0], _settled(code, opening, around[0], match)
+                        break
+
+
+def blank(match: re.Match[str]) -> str:
     return re.sub(r"[^\n]", " ", match[0])
 
 
@@ -132,7 +169,7 @@ def _idle(match: re.Match[str]) -> str:
     above, text = match.string[:match.start()], match.string
     holds = re.findall(rf"^(?!{match['margin']})[ \t]*(?:async[ \t]+)?(def|class)\b", above, re.MULTILINE)
     marked = above.rstrip().rpartition("\n")[2].lstrip().startswith(("@", ")"))
-    return match[0] if marked or holds[-1:] != ["def"] or len(re.findall(rf"\b{match['name']}\b", text)) > 1 else _blank(match)
+    return match[0] if marked or holds[-1:] != ["def"] or len(re.findall(rf"\b{match['name']}\b", text)) > 1 else blank(match)
 
 
 def _whose(text: str, given: set[str]) -> tuple[bool, bool]:
@@ -143,6 +180,14 @@ def _whose(text: str, given: set[str]) -> tuple[bool, bool]:
     for name in given | apart:
         rest = re.sub(rf"\b{re.escape(name)}\b", "", rest)
     return any(ID.search(name) and not NOT_THEIRS.search(name) for name in sent), bool(OWNER.search(rest))
+
+
+class Followed(NamedTuple):
+    """What became of a request without a sign-in that was followed through the code of a door. The places are those in its text and, one line behind that, in what stands in front of it."""
+    open: tuple[tuple[int, int], ...] = ()  # What sounds like a check there and turns nobody away,
+    doubtful: tuple[tuple[int, int], ...] = ()  # and where nobody can tell from the project's own code. What is in both lets on whom the function that answers may turn away.
+    optional: str = ""  # What makes the sign-in optional, or may do so.
+    asks: str = ""  # What turns a stranger away although no word in it says so.
 
 
 @dataclass
@@ -159,25 +204,24 @@ class Door:
     above: str = ""  # The checks further up its file that stand in front of it.
     opening: int | None = None  # Where the arguments begin of the call or the decorator that gives it its address,
     hung: tuple[int, ...] = ()  # and those of the calls in its file that hang up its router and whose address is in front of its own.
+    followed: Followed = Followed()
     check: str | None = field(init=False)
+    optional: str | None = field(init=False)  # What lets everyone through, or, beside a check, may do so.
     takes_id: bool = field(init=False)
     owner: bool = field(init=False)
 
     def __post_init__(self) -> None:
-        suffix, whole = PurePosixPath(self.file).suffix.lower(), f"{self.text}\n{self.front}"
-        text, begins, ends, loose = f"{self._asking(suffix)}\n{self.front}", len(self.text), len(self.text), [*PUBLIC.finditer(whole)]
-        if loose or _optional(whole):
-            begins = found.start() if (found := FUNCTION.search(self.text)) else ends
-            loose += *OPTIONAL.finditer(whole, 0, begins), *MAYBE.finditer(whole, begins, ends)
-            for match in (*loose, *OPTIONAL.finditer(whole, ends)):
-                text = text[:match.start()] + _blank(match) + text[match.end():]
-        if "UseGuards(" in text:
-            text = TOLD.sub(lambda match: match[0] if re.search(rf"@(?:\w*|SetMetadata\(\s*[^()\s]*)(?i:{match[1]})\w*[\"']?\s*[(,]", text) else " " * len(match[0]), text)
-        code = _line_mutants.code(text, suffix)
-        # Where not everyone has to be signed in, the function that answers has to turn someone away itself: `request.user` may be nobody there.
-        named = CHECK.search(code, 0, begins) or TURNS_AWAY.search(code, begins, ends) or CHECK.search(code, ends) if loose else CHECK.search(code)
-        asks = [found for found in (named, CHECK_TEXT.search(text)) if found]
-        self.check = short_code(whole[slice(*min(found.span() for found in asks))]) if asks else None
+        told, suffix = self.followed, PurePosixPath(self.file).suffix.lower()
+        if suffix == ".py" and (reads := [*READS.finditer(f"{self.text}\n{self.front}")]):
+            spans = tuple(match.span() for match in reads)
+            told = told._replace(optional=told.optional or reads[0][0], **({"open": told.open + spans} if self.method in ("GET", "HEAD", "OPTIONS") else {"doubtful": told.doubtful + spans}))
+        self.check, loose = self._asked(suffix, (*told.open, *told.doubtful))
+        self.optional = None if self.check else told.optional or (None if told.asks else loose)
+        if not self.check and told.asks:
+            self.check = told.asks
+        elif not self.check and told.doubtful:
+            self.check, loose = self._asked(suffix, tuple(span for span in told.open if span not in told.doubtful))
+            self.optional = self.optional if self.check or told.open else loose
         named = {name for match in PARAMETER.finditer(self.path) for name in match.groups() if name}
         takes, self.owner = _whose(self.text.replace(self.path, ""), named)
         # A middleware that signs someone in names them too: it only compares a record's owner if it is given the id of one.
@@ -187,17 +231,37 @@ class Door:
                              or not self.path.startswith("/") and NAMED_ID.search(TAKES.split(self.text, maxsplit=1)[0]))
         self.path = _redaction.redact(self.path)
 
+    def _asked(self, suffix: str, idle: tuple[tuple[int, int], ...]) -> tuple[str | None, str | None]:
+        """The code that turns someone away who is not signed in, and what says that nobody has to be. What is `idle` asks nobody."""
+        whole = f"{self.text}\n{self.front}"
+        text, begins, ends = f"{self._asking(suffix)}\n{self.front}", len(self.text), len(self.text)
+        loose = [*((*span, "") for span in idle), *((*match.span(), "") for match in PUBLIC.finditer(whole)),
+                 *((*span, said) for *span, said, sure in settings(whole, suffix) if sure and not any(start <= span[0] < end for start, end in self.followed.doubtful))]
+        if loose or _optional(whole):
+            begins = found.start() if (found := FUNCTION.search(self.text)) else ends
+            loose += ((*match.span(), "") for match in (*OPTIONAL.finditer(whole, 0, begins), *MAYBE.finditer(whole, begins, ends)))
+            for start, end, _ in (*loose, *((*match.span(), "") for match in OPTIONAL.finditer(whole, ends))):
+                text = blanked(text, start, end)
+        if "UseGuards(" in text:
+            text = TOLD.sub(lambda match: match[0] if re.search(rf"@(?:\w*|SetMetadata\(\s*[^()\s]*)(?i:{match[1]})\w*[\"']?\s*[(,]", text) else " " * len(match[0]), text)
+        code = _line_mutants.code(text, suffix)
+        # Where not everyone has to be signed in, the function that answers has to turn someone away itself: `request.user` may be nobody there.
+        named = CHECK.search(code, 0, begins) or TURNS_AWAY.search(code, begins, ends) or CHECK.search(code, ends) if loose else CHECK.search(code)
+        asks = [found for found in (named, CHECK_TEXT.search(text)) if found]
+        start, end, said = min(loose, default=(0, 0, ""))
+        return short_code(whole[slice(*min(found.span() for found in asks))]) if asks else None, short_code(said or whole[start:end]) or None
+
     def _asking(self, suffix: str) -> str:
         """The code that answers, with blanks for the words in it that sound like a check and ask nobody."""
-        text = ASKS_NOBODY.sub(_blank, INNER.sub(_idle, self.text) if suffix == ".py" else self.text)
+        text = ASKS_NOBODY.sub(blank, INNER.sub(_idle, self.text) if suffix == ".py" else self.text)
         own = [match.span(match.lastindex) for match in CALLED.finditer(text)]
         called, at = "|".join(text[start:end] for start, end in own), own[0][0] if own and self.opening is not None else 0
         for start, end in own:
             text = text[:start] + " " * (end - start) + text[end:]
-        text = re.sub(rf"\b(?:{called})\b(?!\s*\()", _blank, text[:at]) + text[at:]  # `app.get("/me", getUser)`
+        text = re.sub(rf"\b(?:{called})\b(?!\s*\()", blank, text[:at]) + text[at:]  # `app.get("/me", getUser)`
         names = [rf"\b{re.escape(self.missing)}\b"] if self.missing and "." in self.missing else []  # `m.Get("/login", auth.SignIn)`
         names += [rf"\breq\.{name}\b" for name in self.sent if suffix != ".py"]  # `app.param("user", find)` puts there whom the address names.
-        return re.sub("|".join(names), _blank, text) if names else text
+        return re.sub("|".join(names), blank, text) if names else text
 
     @property
     def changes(self) -> bool:
@@ -213,4 +277,4 @@ class Door:
 
     def as_dict(self) -> dict[str, Any]:
         return {"method": self.method, "path": self.path, "file": self.file, "line": self.line, "check": self.check, "takes_id": self.takes_id, "owner": self.owner,
-                **({"not_found": self.missing} if self.missing else {})}
+                **({"optional": self.optional} if self.optional else {}), **({"not_found": self.missing} if self.missing else {})}

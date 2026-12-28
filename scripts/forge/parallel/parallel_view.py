@@ -157,6 +157,8 @@ def ways(run: _ledger.Run, worker: _ledger.Worker, stage: Stage) -> dict[str, st
     if stage.kind == TROUBLE:
         started = worker.attempts[-1].host if worker.attempts else ""
         others = {f"start it with {_hosts.NAMES[host]}": say("resume", "--host", host) for host in _hosts.others(started)}
+        if worker.trouble.get("kind") == LIMIT:
+            return {"try again": say("resume", "--launch", "--host", started), **others, "free the section": say("stop", "--give-up")}
         return {"try again": go_on(run), **(others if worker.trouble.get("kind") == START else back if worker.commit else {}),
                 "free the section": say("stop", "--give-up")}
     return {QUESTION: {"answer": say("resume", "--say", "<the answer>")}, TIRED: {**read, **back, "give it to a new agent": say("resume", "--fresh")},
@@ -206,7 +208,9 @@ class Picture:
 
     def barred(self, stages: dict[str, Stage]) -> set[str]:
         """The hosts that an agent found at their limit, so that nothing new starts with them."""
-        return {self.run.workers[name].attempts[-1].host for name, found in stages.items() if found.kind == LIMIT and found.now == DECIDE}
+        # After a host switch this worker can go on elsewhere. Earlier handouts may still name its old host.
+        return {self.run.workers[name].attempts[-1].host for name, found in stages.items()
+                if found.kind == LIMIT and (found.now == DECIDE or not stays(self.run, self.run.workers[name]))}
 
     def decisions(self, stages: dict[str, Stage]) -> list[dict[str, Any]]:
         """What waits for somebody: about sections in hand, and about those that nobody can have as it is."""
@@ -256,8 +260,8 @@ class Picture:
                                    "end that process and use parallel run: nothing is lost."}
         if self.work.tasks:
             barred = self.barred(stages)
-            new = self.next(stages)[0] and not (barred and barred.issuperset(self.run.options.get("host") or barred))
-            others = new or any(found.now not in WAITING for found in stages.values())
+            none = barred and barred.issuperset(self.run.options.get("host") or barred)  # No host starts anything new.
+            others = not none and self.next(stages)[0] or any(found.now not in WAITING and not (none and found.now == NEW) for found in stages.values())
             first = {"next_action": ("run this again at once, so that the others go on, and settle these meanwhile:" if others else
                                      "settle these, and then go on with this:")} if decide and not self.run.by_hand else {}
             return {**first, "next_command": go_on(self.run)}

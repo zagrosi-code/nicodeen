@@ -277,6 +277,15 @@ def test_delete_rule_follows_a_link_only_with_a_trailing_separator(guard, tree, 
         assert ", the home folder." in denied(guard, tree, bash(command, tree)), command
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows folds `..` before it follows a link")
+def test_delete_rule_follows_a_link_in_the_longest_word_a_system_opens(guard, tree):
+    """Linux counts the 4,096 characters of the word alone, not those of the folder that it starts from."""
+    (tree / "out").symlink_to(tree.parent / "outside", target_is_directory=True)
+    assert ", outside the project." in denied(guard, tree, bash("rm -rf out/" + "./" * 2_040 + "../victim", tree))
+    # And zsh goes into a longer one piece by piece.
+    assert ", outside the project." in denied(guard, tree, bash("cd -P out/" + "./" * 4_100 + "../victim && rm -rf data", tree))
+
+
 def test_delete_rule_folds_dot_dot_against_the_name_cd_gives_a_folder(guard, tree, monkeypatch):
     """cd folds `..` against the name the shell gives its folder before links resolve, so past `alias`, a link to
     the project's `sub`, `cd ..` leaves the project, while a command's own paths resolve physically."""

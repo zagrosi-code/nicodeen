@@ -18,13 +18,13 @@ from ..changes import diffs as _diffs
 from ..changes import git_listing as _git_listing
 from ..changes import integrity as _integrity
 from ..changes import path_kinds as _path_kinds
+from ..changes import whose_files as _whose_files
 from ..core import recognize_tests as _recognize_tests
 from ..core import throwaway as _throwaway
 from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 from ..search import own_code as _own_code
 from ..testing import project_copy as _project_copy
-from . import review_map as _review_map
 
 # Characters of JSON that the files of one part take. Claude Code shows 30,000 characters of what a command says, Codex 10,000 tokens and Gemini CLI
 # 40,000 characters, and what `review_diff` says about the files comes on top.
@@ -114,11 +114,9 @@ def _patch(before: str, after: str) -> list[str]:
 
 
 def _made(path: str, sides: Iterable[bytes]) -> bool:
-    """Whether a tool wrote this, and what stood there before as well, or it comes from elsewhere. Long lines are a sign of it in code, and in data that
-    risks nothing, but not where they hold a picture; the tag that names a generator is none, as people write templates with it."""
-    if PurePosixPath(path).name in _review_map.GENERATED_NAMES or _own_code.MADE.search(path):
-        return True
-    by_length = _own_code.is_code(path) or path.endswith(".json") and not _path_kinds.risks_of(path)
+    """Whether what stands in this file, and what stood there before as well, says that a tool wrote it. Long lines are a sign of it in code, and in data
+    that risks nothing, but not where they hold a picture; the tag that names a generator is none, as people write templates with it."""
+    by_length = _whose_files.is_code(path) or path.endswith(".json") and not _path_kinds.risks_of(path)
     return all(_own_code._made(path, re.sub(PICTURE.encode() + rb"|<meta name=.generator", b"", data)) if by_length
                else _own_code._signed(data[:2000], warned=False) for data in sides)
 
@@ -203,12 +201,12 @@ def _moves(gone: dict[str, str], new: dict[str, str]) -> dict[str, str]:
 def read(base: _change_snapshot.Snapshot, head: _change_snapshot.Snapshot, changed: set[str]) -> tuple[list[File], dict[str, list[str]]]:
     """The files that a reader may have to see, and the names of the others by the reason why nobody has to."""
     apart: dict[str, list[str]] = defaultdict(list)
-    lent, made, tools = _own_code._lent(head.listed | base.listed), 0, set()
+    others, made, tools = _whose_files.Others(head.listed | base.listed), 0, set()
     texts: dict[str, tuple[str, str]] = {}
     for name in sorted(changed):
         sides = base.content(name), head.content(name)
         before, after = map(_text, sides)
-        if name.startswith(lent) or _made(name, [data for data in sides if data is not None]):
+        if name in others or _made(name, [data for data in sides if data is not None]):
             tools.add(name)
         said = ["gone"] if sides[1] is None else [*(["new"] if sides[0] is None else []), *_told(_kind(name, name, base, head))]
         label = f"{name} ({', '.join(said)})" if said else name
@@ -253,9 +251,9 @@ def _weaker(files: list[File]) -> set[str]:
 def _group(file: File) -> int:
     """Where a file belongs, but for the risk in it."""
     long = sum(map(_size, file.patch)) > ROOM
-    if _own_code.is_code(file.path):
+    if _whose_files.is_code(file.path):
         return LONG if long and file.made else CODE
-    if _recognize_tests.is_test_path(file.path) or _own_code.TRIES.search(file.path):
+    if _recognize_tests.is_test_path(file.path) or _whose_files.TRIES.search(file.path):
         return TESTS
     if _doc(file.path):
         return DOCS
@@ -330,7 +328,7 @@ def some(names: list[str]) -> str:
 def not_shown(apart: dict[str, list[str]], first: list[Piece]) -> tuple[list[str], list[list[str]]]:
     """What the first part says of the files that are not shown, and all their names for parts of their own, where it has no room for them."""
     rows = {f"{_wording.plural(len(names), 'submodule' if why == MODULE else 'file')} {why}: ":
-            sorted(names, key=lambda name: (not _path_kinds.risks_of(plain := name.partition(" (")[0]), not _own_code.is_code(plain), name)) for why, names in apart.items()}
+            sorted(names, key=lambda name: (not _path_kinds.risks_of(plain := name.partition(" (")[0]), not _whose_files.is_code(plain), name)) for why, names in apart.items()}
     short, full = ([why + told(names) for why, names in rows.items()] for told in (some, ", ".join))
     if short == full or _size([piece.shown() for piece in first]) + _size(full) <= ROOM:
         return full, []

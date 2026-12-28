@@ -26,6 +26,7 @@ from .copied_code import repeated_code, unused_functions
 from .leftover_code import debug_output, extended_classes, stand_ins, swallowed_errors
 from .leftover_comments import chatty_comments, commented_out_code
 from .leftover_files import new_packages, stray_files
+from .whose_files import Others
 
 SHOWN = 80
 KINDS = {
@@ -55,7 +56,8 @@ def judge(files: list[Changed], project: _change_snapshot.Look, *, whole: bool =
     for file in read:
         leads = [*chatty_comments(file, whole), *commented_out_code(file), *debug_output(file, whole), *stand_ins(file, extended), *swallowed_errors(file)]
         found += [lead for lead in leads if " ".join(file.line(lead.line).split()) not in gone]
-    found += [*unused_functions(read, project.texts), *repeated_code([file for file in read if not file.test], project.texts, WHOLE_WINDOW if whole else WINDOW)]
+    found += unused_functions(read, project.texts)
+    found += repeated_code([file for file in read if not file.test], project.texts, WHOLE_WINDOW if whole else WINDOW, Others(project.names))
     order = list(KINDS)
     unique = {(item.kind, item.path, item.line, item.text if item.kind == "dependency" else ""): item for item in reversed(found)}  # One line may add several.
     return sorted(unique.values(), key=lambda item: (order.index(item.kind), item.path, item.line or 0))

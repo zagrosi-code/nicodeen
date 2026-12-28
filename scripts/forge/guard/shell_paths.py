@@ -12,6 +12,7 @@ from typing import Any
 
 from .shell_words import GuardError
 
+LONGEST_PATH = 32_767 if os.name == "nt" else 8192  # Characters: no system opens a folder and a word that are longer together.
 TEMP_VARIABLES = ("TMPDIR", "TEMP", "TMP")
 # Where temporary files go without them; on a Mac, `mktemp` takes a folder of its own.
 TEMPS = ("/tmp", "/private/tmp", *filter(None, [os.confstr(65537) if sys.platform == "darwin" else None]))
@@ -56,6 +57,7 @@ class ShellPaths:
         if not isinstance(tool, str) or not isinstance(data, dict):
             raise GuardError("the event holds no tool_name and tool_input object")
         self.event, self.tool, self.data = event, tool, data
+        self._followed: dict[str, str] = {}
         target = self.resolve(os.fspath(target_dir), None, follow=True)
         if target is None:
             raise GuardError(f"the project root {os.fspath(target_dir)!r} is not an absolute path")
@@ -101,8 +103,23 @@ class ShellPaths:
         stripped = absolute.rstrip("/\\") or absolute
         head, tail = self.path.split(stripped)
         if follow or stripped != absolute or tail in ("", ".", ".."):
-            return self.path.realpath(absolute)
-        return self.path.join(self.path.realpath(head), tail)
+            return self._follow(absolute)
+        return self.path.join(self._follow(head), tail)
+
+    def _follow(self, path: str) -> str:
+        """An absolute path with its links resolved, looked up once for a call."""
+        if path not in self._followed:
+            self._followed[path] = self._real(path)
+        return self._followed[path]
+
+    def _real(self, path: str) -> str:
+        """As the system resolves it. None opens what lies past LONGEST_PATH characters, so nothing is looked up there, as for
+        each slash in a picture's base64, unless a `..` may lead back."""
+        if (len(path) > LONGEST_PATH and not re.search(r"[\\/]\.\.(?:[\\/]|$)", path)
+                and len(folded := self.path.normpath(path)) > LONGEST_PATH):
+            cut = folded.rfind(self.path.sep, 0, LONGEST_PATH) + 1
+            return self.path.join(self._follow(folded[:cut]), folded[cut:])
+        return self.path.realpath(path)
 
     def remote(self, path: str) -> bool:
         """A Windows UNC path, compared as written: resolving or globbing it would wait on the network."""
@@ -170,7 +187,7 @@ class ShellPaths:
         for text in texts:
             if isinstance(text, str) and (path := self.absolute(text, None)) and not self.remote(path):
                 name = self.path.normpath(path)
-                if self.key(self.path.realpath(name)) == self.key(folder):
+                if self.key(self._follow(name)) == self.key(folder):
                     names.add(self._canonical(name))
         return tuple(sorted(names))
 
@@ -179,9 +196,12 @@ class ShellPaths:
         does unless a link or junction lies on the way; otherwise `name`."""
         if self.remote(name):
             return name
-        logical, real = name, (physical := self.path.realpath(name))
-        while self.key(self.path.realpath(logical)) == self.key(real):
-            parent, real_parent = self.path.dirname(logical), self.path.dirname(real)
+        logical, real = name, (physical := self._follow(name))
+        while physical != name:
+            (parent, last), (real_parent, real_last) = self.path.split(logical), self.path.split(real)
+            # Where both end with the same name, they lead to one folder if those above do.
+            if not (last and self.key(last) == self.key(real_last)) and self.key(self._follow(logical)) != self.key(real):
+                break
             if parent == logical or real_parent == real:  # A root.
                 return physical if parent == logical and real_parent == real else name
             logical, real = parent, real_parent

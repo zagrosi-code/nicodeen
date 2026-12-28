@@ -7,7 +7,7 @@ import re
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
-from ..changes import changed_file as _changed_file
+from ..changes import whose_files as _whose_files
 from ..changes import integrity as _integrity
 from ..core import recognize_tests as _recognize_tests
 
@@ -125,10 +125,10 @@ def placed(name: str, settings: Mapping[str, str]) -> Iterator[tuple[Place, re.M
                 yield place, found, path
 
 
-def is_addressed(name: str, settings: Mapping[str, str]) -> bool:
+def is_addressed(name: str, settings: Mapping[str, str], others: _whose_files.Others) -> bool:
     """Whether a file's place is its address, and it stands neither among tests nor in what a tool made."""
     before = next((f"{name[:found.start()]}/x" for _, found, _ in placed(name, settings)), None)
-    return before is not None and not (_recognize_tests.is_test_path(before) or _changed_file.GENERATED.search(before) or OWN_TEST.search(name) or "node_modules/" in name)
+    return before is not None and not (_recognize_tests.is_test_path(before) or before in others or OWN_TEST.search(name) or "node_modules/" in name)
 
 
 def place_address(path: str, aside: str | None) -> str:

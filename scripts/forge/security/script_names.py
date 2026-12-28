@@ -42,6 +42,7 @@ NAMED = re.compile(r"(?:await\s+)?(?P<new>new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s
 TYPE = re.compile(r"\s*(?:!|(?:as|satisfies)\b[^;,()]*)?\s*;?\s*\Z")  # What can follow a value of TypeScript and changes nothing: `as const`.
 BEGINS = re.compile(r"(?:\basync\s+)?\b(?:class|def|function\s*\*?|const|let|var)\s*\Z")  # What stands in front of a name that is declared.
 ALL = re.compile(r"^__all__\s*(?::[^=\n]+)?=\s*[\[(](?P<names>[^\])]*)[\])][ \t]*$", re.MULTILINE)
+RENAMED = re.compile(r"\bas\s+(\w+)")
 BASED = re.compile(r"\bextends\s+([\w$.]+(?:\s*\((?:[^()]|\([^()]*\))*\))?)|^[ \t]*class\s+\w+\s*(?:\[[^\]\n]*\]\s*)?\(((?:[^()]|\([^()]*\))*)\)"
                    r"|(?<![\w.])type\(\s*[^,()]+,\s*\(([^()]*)\)", re.MULTILINE)  # What one extends, also `mixed(Orders)` and `type("Demo", (Orders,), {…})`.
 
@@ -134,10 +135,11 @@ class ScriptNames:
     def extended(self) -> set[str]:
         """The names of the classes that another one of the project extends, and which that can change."""
         found: set[str] = set()
+        renamed = {word for file, text in self.modules.code.items() if file.endswith(".py") for word in RENAMED.findall(text)}  # No other name of Python can come from another one.
         for file in self.modules.code:
             for match in BASED.finditer(self.modules.code[file]) if file.endswith((".py", *_constants.SCRIPTS)) else ():
                 for word in WORD.findall(match[1] or match[2] or match[3] or ""):
-                    found.update((word, self.origin(file, word)[1]))  # `import { Orders as Base }`
+                    found.update((word, self.origin(file, word)[1]) if word in renamed or not file.endswith(".py") else (word,))  # `import { Orders as Base }`
         return found
 
     def _typed(self, file: str, kind: str, at: int, words: list[str], steps: int) -> Place | None:

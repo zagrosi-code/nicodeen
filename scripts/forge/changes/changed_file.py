@@ -18,8 +18,6 @@ HASH = frozenset({".py", ".pyi", ".rb", ".sh", ".bash", ".zsh", ".ex", ".exs"})
 STYLES = frozenset({".css", ".scss", ".less"})
 SLASH = (_integrity.CODE_SUFFIXES - HASH - {".lua", ".clj", ".erl"}) | STYLES
 PYTHON = frozenset({".py", ".pyi"})
-GENERATED = re.compile(r"(?:^|/)(?:dist|build|vendor|third_party|generated|__generated__|migrations|out|\.next)/|\.min\.\w+$|\.snap$"
-                       r"|\.(?:g|pb|gen)\.\w+$|_pb2(?:_grpc)?\.pyi?$|(?:^|/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|.*\.lock)$")
 
 # What a file's strings and comments hold, so that a rule about code never reads them: `note` is a comment, `long` a string whose lines
 # are not code either, and any other match keeps its quotes.

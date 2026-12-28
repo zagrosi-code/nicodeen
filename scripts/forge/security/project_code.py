@@ -9,13 +9,14 @@ import re
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
-from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
+from ..changes import whose_files as _whose_files
 from ..core import recognize_tests as _recognize_tests
+from ..core import tool_files as _tool_files
 from ..plan import evidence as _evidence
 from .addresses import NOTHING, addresses
-from .caller_checks import OPTIONAL
+from .caller_checks import HELD, OPTIONAL, SETTINGS
 from .constants import value
 from . import held_members as _held_members
 from . import meanings as _meanings
@@ -42,6 +43,7 @@ WORD = re.compile(r"(?<![\w$.\"'`:])[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*
 # React Router's `app/routes.ts` says by itself which file answers where: `route("orders", "./orders.tsx", [index("./all.tsx")])`.
 LISTS = re.compile(r"^(?P<app>(?:.*/)?app)/routes\.[jt]s$")
 LISTED = re.compile(r"(?<![\w$])(?<![\w$)\]]\.)(?P<how>route|index|layout|prefix)\s*(?P<open>\()")
+A_LIST = re.compile(r"[^\n]*=\s*\[")
 NO_NAME = frozenset("async await function func fn new null nil None undefined true false True False const let var return lambda self this".split())
 PLAIN_NAME = re.compile(r"\s*[A-Za-z_$][\w$]*(?:\s*\??\.\s*[A-Za-z_$][\w$]*)*\s*")
 MARKED = re.compile(r"^[ \t]*@(?P<name>\w+(?:\.\w+)*)[ \t]*(?P<called>\()?", re.MULTILINE)
@@ -60,6 +62,33 @@ def without_rust_tests(text: str) -> str:
     return text
 
 
+@functools.lru_cache(8)
+def _lets_on(text: str) -> bool:
+    return any(setting.search(text) for setting, *_ in SETTINGS)
+
+
+def _changes(code: Code, name: str) -> bool:
+    """Whether the file changes a constant that says how a sign-in works after it made it: `config.authRequired = true`, `guards.push(signedIn)`, `Object.assign(config, own)`.
+    To set `config.baseURL` changes nothing about that."""
+    sets = r"\s*(?:\|\||&&|\?\?)?=(?!=)"
+    return bool(re.search(rf"(?<![\w$.]){name}\s*(?:\.\s*(?:(?:(?:credentials|auth)Required|length){sets}|(?:push|unshift|pop|shift|splice|fill)\s*\()|\[[^\]\n]{{0,80}}\]{sets})"
+                          rf"|\b(?:assign|merge|extend|define\w+|defaults\w*|set)\(\s*{name}\s*,|\bdelete\s+{name}\b", code.bare))
+
+
+def told(code: Code, start: int, text: str) -> str:
+    """The text of this place in a script, with what a call in it is told by a constant of the file where that makes a sign-in optional: `auth(config)`."""
+    held = [*HELD.finditer(code.bare, start, start + len(text))] if code.script else []
+    for match in reversed(held if held and _lets_on(code.text) else []):
+        try:
+            given = _meanings.meaning(code, match["name"], match.start("name"))
+        except Unsure:
+            continue
+        at = value(code, given.end) if given and given.how == "assigned" else None
+        if at is not None and code.bare[at] in "[{" and _lets_on(said := code.text[at:code.end(at) + 1]) and not _changes(code, re.escape(match["name"])):
+            text = text[:match.start("name") - start] + said + text[match.end("name") - start:]
+    return text
+
+
 class Sources:
     """The project's own code, apart from its tests and what tools generate."""
 
@@ -67,12 +96,14 @@ class Sources:
         self.root = root
         self.names = [path.as_posix() for path in _evidence.evidence_files(root)]
         try:
-            listed = _provenance.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", check=False) or ""
+            said = _provenance.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", check=False) or ""
         except ValueError:  # Git is missing.
-            listed = ""
+            said = ""
+        listed = {name for name in said.split("\0") if name}
+        self.others = _whose_files.Others(listed or self.names)
         self.settings = settings_of(self.names, self.text)
-        # An address can hold a word such as `build`, which elsewhere names what a tool made.
-        self.names += sorted({name for name in listed.split("\0") if name and is_addressed(name, self.settings) and os.path.isfile(root / name)}.difference(self.names))
+        # What Git lists in a folder called `build` can be the project's own, and an address can hold such a word.
+        self.names += sorted(name for name in listed.difference(self.names) if (is_addressed(name, self.settings, self.others) or self._built_with(name)) and os.path.isfile(root / name))
         self.code: dict[str, str] = {}
         self.tests: dict[str, str] = {}
         self.large: list[str] = []
@@ -83,27 +114,31 @@ class Sources:
                     self.large.append(name)
                 if "#[cfg(test)]" in text and name.endswith(".rs"):
                     text = without_rust_tests(text)
-                if is_addressed(name, self.settings):
+                if is_addressed(name, self.settings, self.others):
                     self.code[name] = text
                 elif _recognize_tests.is_test_path(name) and (_recognize_tests.is_test_path(f"{PurePosixPath(name).parent}/x") or OWN_TEST.search(name) or TESTS.search(text) or not makes_routes(name, text)):
                     self.tests[name] = text
-                elif not _changed_file.GENERATED.search(name):
+                elif name not in self.others:
                     self.code[name] = text
         self._read: dict[str, Code] = {}
         self.modules = ModuleFiles(self.code, self.names, self.text, self.read)
         self.go = GoNames([name for name in self.code if name.endswith(".go")], self.names, self.text, self.read)
         self.scripts = ScriptNames(self.modules, self.read)
 
+    def _built_with(self, name: str) -> bool:
+        """Whether people wrote what stands in a folder called `build`."""
+        return "build" in PurePosixPath(name).parts[:-1] and name not in self.others and not _tool_files.in_tool_folder(name)
+
     def text(self, name: str) -> str:
         return written(self.root / name)
 
     def read(self, name: str) -> Code:
         if name not in self._read:
-            code = self._read[name] = Code(self._own(name), PurePosixPath(name).suffix.lower())
+            code = self._read[name] = Code(self.own(name), PurePosixPath(name).suffix.lower())
             code.elsewhere = functools.partial(self.go.elsewhere, name) if name.endswith(".go") else code.elsewhere
         return self._read[name]
 
-    def _own(self, name: str) -> str:
+    def own(self, name: str) -> str:
         """The text of a file, without the tests that Rust keeps in it; also of one that is no code of this project's own, such as a migration."""
         return self.code[name] if name in self.code else self.text(name)
 
@@ -236,7 +271,7 @@ class Sources:
             return own._replace(missing=short_code(code.text[slice(*span)]))
         made, behind = self.running(place[0], *span), self.follow(place[0], code, [span], further - 1)  # `const list = asyncHandler(show)`
         shown = not (made.answer or made.unread or made.given) and re.search(r"\{|\A(?:await\s+)?new\b", code.bare[slice(*span)])  # What `router({ list: … })` is given stands there.
-        return own._replace(text=f"{code.settled(start, start + len(own.text), idle=behind.idle)}\n{behind.text}", front=behind.front, missing=None if shown else behind.missing)
+        return own._replace(text=f"{told(code, start, code.settled(start, start + len(own.text), idle=behind.idle))}\n{behind.text}", front=behind.front, missing=None if shown else behind.missing)
 
     def _exported(self, file: str, name: str) -> tuple[str, int] | None:
         """Where the function or class is written that a script gives others under a name, None where the project's own files don't prove it."""
@@ -270,9 +305,10 @@ class Sources:
             idle, last = (last.answer[1], last.answer[1] + len(last.answer[0])), last._replace(answer=None)  # `listOrders(findUser)` answers by itself.
         word, at = last.answer or (front.pop() if last.front and not last.written and not last.unread else ("", 0))  # `makeList(db)`
         behind = self._function(word, name, at, further) if word and not last.given else Answer()
-        ahead = [self._function(word, name, at, further) for word, at in front if not OPTIONAL.match(code.text, at)]  # `auth({ optional: true })` lets everyone through.
-        first = [*(text for one in ahead for text in (one.text, one.front)), behind.front, self.in_front(behind.text, behind.file, behind.start, further)]
-        return Answer(behind.text, "\n".join(filter(None, first)), behind.missing if behind.text else last.given or re.sub(r"\s+", "", word) or last.unread or None, behind.file, behind.start, idle)
+        ahead = [(word, self._function(word, name, at, further)) for word, at in front if not OPTIONAL.match(code.text, at)]  # `auth({ optional: true })` lets everyone through.
+        first = [*(text for _, one in ahead for text in (one.text, one.front)), behind.front, self.in_front(behind.text, behind.file, behind.start, further)]
+        known = tuple((word, one.text) for word, one in ahead if one.text and not (A_LIST.match(one.text) and _changes(self.read(one.file), re.escape(word))))  # `guards.push(signedIn)` adds to `guards`.
+        return Answer(behind.text, "\n".join(filter(None, first)), behind.missing if behind.text else last.given or re.sub(r"\s+", "", word) or last.unread or None, behind.file, behind.start, idle, known)
 
     def _reached(self, name: str, code: Code, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
         """These arguments of a script up to the first that answers and takes no `next`, as none behind it runs, and without those that only run after an error:

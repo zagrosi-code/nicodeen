@@ -319,8 +319,8 @@ def _python(code: Code, start: int, end: int) -> Given | None:
     if re.compile(r"[ \t]*[.(\[]").match(bare, end) or outer is None and NOTED.fullmatch(head):
         return None
     given = GIVES.match(bare, end)
-    if (takes := next((one for one in brackets if bare[one] == "(" and TAKES_PY.search(bare, line, one)), None)) is not None:
-        return None if inner == takes and sign in tuple(":=") else Given("bound", start, end, line, python_block(code, line, code.closing[takes] + 1), kept=True)
+    if inner is not None and bare[inner] == "(" and TAKES_PY.search(bare, line, inner):
+        return None if sign in tuple(":=") else Given("bound", start, end, line, python_block(code, line, code.closing[inner] + 1), kept=True)
     if outer is None and not head.strip() and (given or KEY.match(bare, end)):
         return Given("unclear" if sign == "\\" or _constants.value(code, end) is None else "assigned", start, end, *reach, kept=True, body=body)
     if inner is not None and given and given[0].strip() == "=" and bare[inner] == "(" and sign in tuple("(,") and re.search(r"[\w)\]]\Z", bare[max(0, inner - 1):inner]):

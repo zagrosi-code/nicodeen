@@ -22,6 +22,7 @@ from ..changes import changed_file as _changed_file
 from ..changes import diffs as _diffs
 from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
+from ..changes import whose_files as _whose_files
 from ..core import output as _output
 from ..core import redaction as _redaction
 from ..core import wording as _wording
@@ -272,16 +273,29 @@ def _waiting(git: Git, case: Case, trial: Trial, unmerged: Iterable[str], own: C
     return known | {name for name, *held in zip(bare, now, was) if held[0] == held[1]} | {name for name, held in more.items() if same(there.get(name), made.get(held))}
 
 
+def _others(git: Git, case: Case, changes: list[_loss.Changes]) -> _whose_files.Others:
+    """The files that are not this project's own, by all that either side has or had."""
+    def names() -> Iterator[str]:
+        # Others consumes this only when an ambiguous folder needs its neighbours.
+        yield from git.names("ls-tree", "-r", "-z", "--name-only", case.start)
+        for side in changes:
+            for start, change in side.items():
+                yield start
+                yield change.path
+
+    return _whose_files.Others(names())
+
+
 def _judged(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], result: _loss.Changes, later: _loss.Changes | None,
-            unmerged: Collection[str] = ()) -> tuple[dict[str, Any], set[str]]:
+            others: _whose_files.Others, unmerged: Collection[str] = ()) -> tuple[dict[str, Any], set[str]]:
     """What the result lost, except what work after the merge has put right; and the files that wait for somebody, of which it says nothing."""
     own = _by_hand(git, case, trial, changes)
     waiting = _waiting(git, case, trial, unmerged, own or (), _links(changes))
     own = None if own is None else own | trial.unmerged.keys()
-    wrote, files, clean, strays = _loss.held(changes, result, own)
+    wrote, files, clean, strays = _loss.held(changes, result, own, others)
     if later is not None:
         strays = [name for name in strays if name in later]
-        _, *lists, _ = _loss.held(changes, later, own)
+        _, *lists, _ = _loss.held(changes, later, own, others)
         now = {file.name: file for file in chain(*lists)}
         for file in files + clean:
             if file.name in now:
@@ -311,10 +325,10 @@ def _judged(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], re
             "more_findings": max(0, len(found) - SHOWN)}, waiting
 
 
-def _ahead(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes]) -> tuple[dict[str, Any], Iterator[Place]]:
+def _ahead(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], others: _whose_files.Others) -> tuple[dict[str, Any], Iterator[Place]]:
     """What the merge will bring, and where it will clash."""
     def places(stop: Stop) -> Iterator[Place]:
-        if stop.lines and not _loss.generated(stop.names[0]):
+        if stop.lines and not _loss.generated(stop.names[0], others):
             yield from _planned(git, case, trial, stop)
         elif stop.text:
             yield _whole(stop, changes)
@@ -323,7 +337,7 @@ def _ahead(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes]) -> 
 
 
 def _behind(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], merged: _loss.Changes, later: _loss.Changes | None,
-            edited: list[str], unmerged: list[str]) -> tuple[dict[str, Any], Iterator[Place]]:
+            others: _whose_files.Others, edited: list[str], unmerged: list[str]) -> tuple[dict[str, Any], Iterator[Place]]:
     """What the merge has lost, what of it is not added yet, and where it still holds conflict markers. `edited` are the files that differ on disk from
     what was added, `unmerged` those among them that nobody settled yet."""
     touched = {*unmerged, *(name for side in changes for start, change in side.items() for name in (start, change.path))}
@@ -335,7 +349,7 @@ def _behind(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], me
     whole = [_whole(stop, changes) for stop in still if not stop.lines or stop.names[0] in tried and not any(_blocks(tried[stop.names[0]]))]
     texts = git.read(case.result if later is None else None, marked)
     inside = {(path, number) for path, lines in texts.items() for start, end, *_ in _blocks(lines) for number in range(start, end + 1)}
-    judged, waiting = _judged(git, case, trial, changes, merged, later, unmerged)
+    judged, waiting = _judged(git, case, trial, changes, merged, later, others, unmerged)
     whole += [] if trial.tree else [_whole(Stop((name,), _merge_trial.UNMERGED), changes) for name in sorted(waiting)]
     report: dict[str, Any] = judged | {
         "state": "open" if marked or whole else "settled",
@@ -351,12 +365,13 @@ def check(root: Path, base: str | None = None, commit: str | None = None, before
     with _merge_case.opened(root) as git:
         case = _merge_case.find(git, base, commit, before)
         changes = [_changes(git, case.start, side, "--") for _, side in case.sides]
+        others = _others(git, case, changes)
         differs = [] if case.planned or case.result else git.names("diff", "--name-status", "--no-renames", "--ignore-submodules=all", "-z")
         edited, unmerged = [*dict.fromkeys(differs[1::2])], [name for how, name in zip(differs[::2], differs[1::2]) if how == "U"]
         trial, result, tree = _merge_trial.run(git, case, unmerged), None, None
         if case.planned:
             tree = trial.tree
-            found, places = _ahead(git, case, trial, changes)
+            found, places = _ahead(git, case, trial, changes, others)
         else:
             disk = _on_disk(git, case, changes) if differs or case.result is None else {}
             if _marked(changes, disk):  # What was added may be whole, but `git add` would put these markers into it.
@@ -364,12 +379,12 @@ def check(root: Path, base: str | None = None, commit: str | None = None, before
             merged = disk if case.result is None else _changes(git, *_made(case, case.start), "--")
             later = _on_disk(git, case, changes) if case.result and _provenance.is_ancestor(root, case.result, "HEAD") else None
             result, tree = (merged, case.result) if later is None else (later, None)
-            found, places = _behind(git, case, trial, changes, merged, later, edited, unmerged)
+            found, places = _behind(git, case, trial, changes, merged, later, others, edited, unmerged)
         clashes = list(islice(places, SHOWN + 1))
         most = max(3, min(LINES, 5 * LINES // max(1, len(clashes))))
-        leads = _merge_leads.find(git, case, changes, result, tree)
+        leads = _merge_leads.find(git, case, changes, result, tree, others)
         report = {"success": True, "sides": [{"name": name, "commit": side} for name, side in case.sides], "start": case.start, "result": case.result or None,
-                  "generated": sorted(name for name in (changes[0].keys() & changes[1].keys()) | trial.unmerged.keys() if _loss.generated(name)), **found,
+                  "generated": sorted(name for name in (changes[0].keys() & changes[1].keys()) | trial.unmerged.keys() if _loss.generated(name, others)), **found,
                   "clashes": [_clash(git, case, changes, most, place) for place in clashes[:SHOWN]], "more_clashes": len(clashes) > SHOWN,
                   "leads": leads[:SHOWN], "more_leads": max(0, len(leads) - SHOWN)}
         return report | {"next_action": _next(git, case, report, trial.needs)}

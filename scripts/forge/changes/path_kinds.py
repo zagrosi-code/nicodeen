@@ -8,6 +8,7 @@ import re
 from ..core import recognize_tests as _recognize_tests
 from ..hooks import finish_check as _finish_check
 from . import changed_file as _changed_file
+from . import whose_files as _whose_files
 
 SCHEMA = "database schema"
 # Paths where a mistake costs most, so a person reads them first. A word counts only where it stands alone: the tokens of a theme are no sign-in.
@@ -27,13 +28,8 @@ def risks_of(path: str) -> list[str]:
     return [kind for kind, pattern in RISKS.items() if any(re.search(pattern, name, re.IGNORECASE) for name in (path, apart))]
 
 
-def made(path: str, signed: bool = False) -> bool:
-    """Whether a tool writes what stands here, so that nobody has to read it. A folder of migrations alone does not say so."""
-    return signed or any(hit[0].strip("/") != "migrations" for hit in _changed_file.GENERATED.finditer(path))
-
-
-def kind(path: str, signed: bool = False) -> str:
+def kind(path: str, others: _whose_files.Others, signed: bool = False) -> str:
     """Generated, tests, code, docs or other; `signed` says that a tool left its header in the file."""
     suffix = PurePosixPath(path).suffix.lower()
-    return ("generated" if made(path, signed) else "tests" if _recognize_tests.is_test_path(path)
+    return ("generated" if signed or path in others else "tests" if _recognize_tests.is_test_path(path)
             else "code" if suffix in _changed_file.HASH or suffix in _changed_file.SLASH else "docs" if suffix in _finish_check.DOCS else "other")

@@ -1,6 +1,4 @@
-"""`packages outdated`: every package of a project in the order in which to renew it, and the catalogue of its versions."""
-
-import json
+"""`packages outdated`: every package of a project in the order in which to renew it."""
 
 import pytest
 from forge_test_helpers import SCRIPT
@@ -171,12 +169,8 @@ def test_where_no_version_is_free_of_flaws_the_one_with_fewer_is_worth_a_step(de
     assert told(stays) == (None, []) and told(worst, comes) == (None, [])  # Nothing is won there, or one flaw comes for another.
 
 
-def test_the_catalogue_is_dated_and_holds_stable_versions(behind, forge):
-    versions = {**KEPT, "2.0.0": ("2026-01-01", {"deprecated": "Use 2.0.1"}), "2.1.0-rc.1": "2026-01-02", "2.0.1": "2026-01-03"}
-    report = behind("outdated", "helper", "--catalog", str(behind.root / "catalog.json"), answers=behind.answers | made(versions=versions))
-    assert json.loads((behind.root / "catalog.json").read_text(encoding="utf-8")) == {"as_of": "2026-12-24", "packages": {"npm:helper": {
-        "versions": [*(f"1.0.{patch}" for patch in range(3, 11)), "1.1.0", "2.0.0", "2.0.1"], "deprecated": {"2.0.0": "Use 2.0.1"}, "migration": "https://github.com/acme/helper/releases"}}}
-    assert report["catalog"].endswith("catalog.json") and report["fix_first"] == [] and "No manifest of this project names vue" in behind("outdated", "vue", answers=behind.answers)["error"]
+def test_a_name_that_no_manifest_has(behind):
+    assert "No manifest of this project names vue" in behind("outdated", "vue", answers=behind.answers)["error"]
 
 
 PNPM = "catalog:\n  helper: %s\npackages:\n  - ui\n"

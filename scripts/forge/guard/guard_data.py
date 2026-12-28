@@ -27,10 +27,10 @@ from .wipe_tools import (CLIENTS, CLOUD, CONTAINERS, DATABASE, HERE, JUDGED, MYS
 OPTIONS = r"^\$\{?\w*(?:ARG|OPT|FLAG|PARAM|CONN|HOST|URL)\w*\}?$"  # A variable by one of these names may hold several words, such as `-h HOST`.
 # What empties a database when a client is handed it, and what only speaks of it: comments and text in quotes.
 WIPING = (r"\bdrop\s+(?:database|schema|table|owned)\b|\btruncate\s+(?:table\s+)?[\w\"`.$]|\bdelete\s+from\s+[\w.\"`${}]+\s*(?:;|\Z)"
-          r"|\bdropDatabase\s*\(|\bdb(?:\.\w+(?:\([^)]*\))?|\[[^\]]*\])+\.drop\s*\(|\b(?:deleteMany|remove)\s*\(\s*\{\s*\}|(?m:^\s*flush(?:all|db)(?!\S))")
+          r"|\bdropDatabase\s*\(|\bdb(?:\.\w+(?:\([^)]*\))?|\[[^\]]*\])+\.drop\s*\(|\b(?:deleteMany|remove)\s*\(\s*\{\s*\}|(?m:^[^\S\n]*flush(?:all|db)(?!\S))")
 SAID = r"--[^\n]*|/\*(?!!)(?:[^*]|\*(?!/))*+(?:\*/|\Z)|(?<!\bdo )'(?:[^';\\]|\\.|'')*+'?"
 RUNS_TEXT = r"\b(?:exec(?:ute)?|prepare)\b"  # These, and psql's `\gexec`, do run what stands in quotes,
-PLANNED = r"(?m:^|(?<=;))\s*explain\b(?![^;\\]*\banaly[sz]e\b)[^;\\]*"  # and this one only shows how a statement would run.
+PLANNED = r"(?m:^|(?<=;))[^\S\n]*explain\b(?![^;\\]*\banaly[sz]e\b)[^;\\]*"  # and this one only shows how a statement would run.
 SHELL_TEXT = r"-\w*c|-C|--command|--call"  # Options whose value is shell text.
 URLS = frozenset({"--url", "-url", "--db-url", "--database-url", "-database", "-u"})  # Options of project tools whose value is an address.
 

@@ -14,7 +14,7 @@ from .wipe_tools import KEPT, Wipe
 UNKNOWN = "$"  # Where a variable or a command fills in the rest.
 SPELLED = r"(?:\"(?:\$\([^)]*\)|[^\"\\]|\\.)*+\"|'[^']*'|\$\([^)]*\)|`[^`]*`|\\.|[^\s\"'`\\;&|<>()])++"  # A word as a call spells it,
 QUOTED = r"\"((?:\$\([^)]*\)|[^\"\\]|\\.)*+)\"|'([^']*)'|\\(.)"  # and the parts of one that lose their quotes.
-VARIABLE = r"\$\{(\w+)(?::?[-=]([^{}]*))?[^{}]*\}|\$(?i:env:)?(\w+)"
+VARIABLE = r"\$\{(\w++)(?::?[-=]([^{}]*+))?[^{}]*+\}|\$(?i:env:)?(\w+)"
 NO_ADDRESS = r"(?:NAME|USER|PORT|PASS|PASSWORD|PWD?|ROLE|SCHEMA|TABLES?|PGDATABASE|_DATABASE|(?:^|_)DB)$"  # Variables by these names hold no address.
 PRETENDS = r"-h|--?help|--dry-?run(?:=(?!none\b|false\b).*)?|--generate-cli-skeleton(?:=.*)?"
 # Options whose next word is their value, which would otherwise read as part of the command.

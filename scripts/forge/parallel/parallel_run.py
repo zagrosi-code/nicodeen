@@ -83,13 +83,15 @@ def _keep(run: _ledger.Run, args: argparse.Namespace) -> list[str]:
     return notes
 
 
-def _try_again(run: _ledger.Run, workers: list[_ledger.Worker]) -> None:
+def _try_again(run: _ledger.Run, workers: list[_ledger.Worker], *, launch: bool = False) -> None:
     """Let what waits for the coordinator have another go: they may have repaired it, or settled it in another way than by a command."""
     names = {worker.section for worker in workers}
     with _ledger.edit(run) as saved:
         for worker in saved.open_workers:
             if worker.section in names:
-                worker.trouble = worker.trouble if worker.trouble.get("theirs") else {}
+                # Only an explicit launch or resume can start a handout held at a usage limit.
+                if not worker.trouble.get("theirs") and (launch or worker.trouble.get("kind") != _view.LIMIT):
+                    worker.trouble = {}
                 worker.checked = "" if worker.found else worker.checked  # Then it is looked at again.
 
 
@@ -122,7 +124,7 @@ def start(args: argparse.Namespace) -> int:
         with _ledger.edit(found) as saved:
             saved.failed, saved.by_hand = {}, not args.launch and not _ledger.builder(found)
         waiting = [worker for worker in found.open_workers if worker.found]
-        _try_again(found, found.open_workers)
+        _try_again(found, found.open_workers, launch=args.launch)
         build = _build.Build(found, args)
         settled = [worker.section for worker in waiting if build.look(worker).now in {_view.READY, _view.IN}]  # By what this command says, such as --share.
         build.notes += [*notes, *([f"Nothing is open any more on {_choice.listed(settled)}."] if settled else [])]
@@ -132,12 +134,12 @@ def start(args: argparse.Namespace) -> int:
         # Handed out by a command that ended too early, or with words that nobody used yet.
         silent = [worker for worker in found.open_workers if not worker.attempts or not worker.attempts[-1].folder and _worker.pulse(found, worker).now == _worker.NONE]
         rows, failed = [], {}
-        for worker in [*silent, *build.hand_out()]:
-            host = build.host(worker) if not worker.attempts else worker.attempts[-1].host
+        for worker in [*silent, *build.hand_out(build.stages())]:
             if args.launch:
-                why = build.launch(worker, host, _worker.FIRST)
+                why = build.launch_handout(worker)
                 rows, failed = (rows, failed | {worker.section: why}) if why else ([*rows, {"section": worker.section, "worktree": worker.worktree}], failed)
             else:
+                host = build.host(worker) if not worker.attempts else worker.attempts[-1].host
                 again = {"handed_out_at": f"{datetime.fromisoformat(worker.attempts[-1].started_at).astimezone():%H:%M}"} if worker.attempts else {}
                 if not again:
                     _worker.by_hand(found, worker, host, _worker.FIRST, build.chosen(worker, host)["model"])

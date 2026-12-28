@@ -130,10 +130,10 @@ def _behind(match: re.Match[str], end: int, text: str) -> Iterator[str]:
         yield _stands(more["value"], text)
 
 
-def _with(top: Path, commit: str, words: Iterable[str], *paths: str) -> set[str] | None:
+def holding(top: Path, commit: str, words: Iterable[str], *paths: str) -> set[str] | None:
     """The files in which Git finds one of some words, on the disk or in a commit, or nothing at all where it knows no files."""
     try:
-        found = _provenance.git_bytes(top, "grep", "-l", "-z", "-I", "-i", "-F", "--no-color", *(part for word in words for part in ("-e", word)), commit or "--untracked", "--", *paths)
+        found = _provenance.git_bytes(top, "grep", "-l", "-z", "-I", "-i", "-F", "--no-color", "-f", "-", commit or "--untracked", "--", *paths, data=os.fsencode("\n".join(words)))
     except ValueError as exc:
         return set() if str(exc) == "git grep failed." else None  # Without a reason: it found nothing.
     return {os.fsdecode(name).removeprefix(f"{commit}:") for name in (found or b"").split(b"\0") if name}
@@ -141,8 +141,8 @@ def _with(top: Path, commit: str, words: Iterable[str], *paths: str) -> set[str]
 
 def _searched(top: Path, commit: str) -> list[str]:
     """The files of a repository with such a word in them, or without Git all those that may have one."""
-    alone = _with(top, commit, WORDS, ".", *(f":(exclude,icase){name}" for name in READ_BY_PEOPLE))
-    valued = _with(top, commit, SOUGHT, *(f":(icase){name}" for name in FILES))
+    alone = holding(top, commit, WORDS, ".", *(f":(exclude,icase){name}" for name in READ_BY_PEOPLE))
+    valued = holding(top, commit, SOUGHT, *(f":(icase){name}" for name in FILES))
     return sorted(filter(_may, _files.walked(top, []) if alone is None or valued is None else alone | valued))
 
 
