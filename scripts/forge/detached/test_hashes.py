@@ -221,7 +221,7 @@ TEST_MANIFEST = {
     "test_parallel_merge.py": "a86a00ac4edaaaedcee9fd7b3cd6608e5a777e53291c524165b0ab0a15b35593",
     "test_parallel_ownership.py": "bf068ec0bca1449293e59c892e37da82549edb574fc5089c8369b1b18f9f330d",
     "test_parallel_prove.py": "6b571f06fcc9f6eb36706e220ed3f495fe18892ac094c5e028d766f47bed5ac4",
-    "test_parallel_run.py": "a796ea1cb0a54e88fe8f7c053b5f9dd15051e07601d7e92a2f58c82b12bf4be2",
+    "test_parallel_run.py": "25e5bec6d0a20250ca1872c1c1a30f57a8bc96d11829beadce78a9aa21bb2b37",
     "test_parallel_steering.py": "78adac24828ff9bf5f9e614b33ad822732c1fb59ea59662b6eb29ed78cf82b3b",
     "test_parallel_workers.py": "9d592d7844412e3bec57aad26b94992011caf7d67ff506229855207a7ba9951f",
     "test_parsed_plan_reuse.py": "22e46722adf88a2f0aa9e282c2bd9ed74abe241259d205ff725443adaff7a535",

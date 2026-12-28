@@ -196,6 +196,19 @@ class Build(_view.Picture):
                 _worker.stop(self.run, worker)
         return "the build was stopped meanwhile" if self.stopped else ""
 
+    def launch_handout(self, worker: _ledger.Worker) -> str:
+        """Check for a limit reached during this batch. Only a new handout can choose another host."""
+        stages = self.stages()
+        if not worker.attempts:
+            free = self.free(stages)
+            return self.launch(worker, self.host(worker, free), _worker.FIRST) if free else "All available hosts are at their limit."
+        host = worker.attempts[-1].host
+        if host in self.barred(stages):
+            reason = f"{_hosts.NAMES[host]} is at its limit"
+            self._trouble(worker, _view.LIMIT, reason)
+            return reason
+        return self.launch(worker, host, _worker.FIRST)
+
     def begin(self, worker: _ledger.Worker) -> bool:
         """Start the first agent on a section, unless its hosts are all at their limit; whether there was one for it."""
         free = self.free(self.stages())
