@@ -385,12 +385,12 @@ def compare(root: Path, base: str, head: str | None, *, whole: bool = False) -> 
     """Both sides of a diff. Unless they are wanted `whole`, they keep only code and what changed, so that a project with
     more pictures and data than memory holds can still be compared."""
     (before, old), (after, new) = _listed(root, base), _listed(root, head)
-    programs = as_told(root, before, after).executable  # A mode that only the index knows of is a change as well.
+    programs, links = _index_modes(root, after)
     like = before.revision
     before.names = {name: _named(file, like) for name, file in old.items()}
 
     def changed(name: str, file: _File) -> bool:
-        return (name not in old or file.link or old[name].link or old[name].size != file.size
+        return (name not in old or file.link or name in links or old[name].link or old[name].size != file.size
                 or (name in before.executable) != (name in programs) or _named(file, like) != before.names[name])
 
     kept = {name: file for name, file in new.items() if whole or file.code or changed(name, file)}
@@ -406,20 +406,28 @@ def compare(root: Path, base: str, head: str | None, *, whole: bool = False) -> 
     return before, after
 
 
+def _index_modes(root: Path, side: Snapshot) -> tuple[set[str], set[str]]:
+    """Read modes the disk cannot represent before discarding files whose contents are unchanged."""
+    if side.revision != WORKTREE:
+        return side.executable, set()
+    lacks = {name for name in ("filemode", "symlinks") if (git(root, "config", "--bool", "--get", f"core.{name}", check=False) or "").strip() == "false"}
+    if not lacks:
+        return side.executable, set()
+    entries = (entry.partition("\t") for entry in git(root, "ls-files", "--stage", "-z").split("\0"))
+    modes = {name: told[:6] for told, _, name in entries if name in side.listed}
+    programs = {name for name, mode in modes.items() if mode == "100755"} if "filemode" in lacks else side.executable
+    links = {name for name, mode in modes.items() if mode == "120000"} if "symlinks" in lacks else set()
+    return programs, links
+
+
 def as_told(root: Path, base: Snapshot, side: Snapshot) -> Snapshot:
-    """A side as Git takes it. On disk, its settings may ask for CRLF where a commit gets LF, and where the file system keeps no execute bit, or a
-    file with its target stands for a link, only the index knows of it."""
+    """Apply Git's index modes and line ending settings to a worktree snapshot."""
     if side.revision != WORKTREE:
         return side
-    lacks = {name for name in ("filemode", "symlinks") if (git(root, "config", "--bool", "--get", f"core.{name}", check=False) or "").strip() == "false"}
-    if lacks:
-        entries = (entry.partition("\t") for entry in git(root, "ls-files", "--stage", "-z").split("\0"))
-        modes = {name: told[:6] for told, _, name in entries if name in side.listed}
-        if "filemode" in lacks:
-            side = replace(side, executable={name for name, mode in modes.items() if mode == "100755"})
-        if "symlinks" in lacks:
-            side = replace(side, links=side.links | {name: side.files[name].decode(errors="replace") for name, mode in modes.items()
-                                                     if mode == "120000" and name in side.files})
+    programs, links = _index_modes(root, side)
+    if links or programs != side.executable:
+        targets = {name: side.files[name].decode(errors="replace") for name in links if name in side.files}
+        side = replace(side, executable=programs, links=side.links | targets)
     if endings := {name for name in base.differing(side) if b"\r\n" in side.files.get(name, b"")}:
         converts, files = (git(root, "config", "--get", "core.autocrlf", check=False) or "").strip().lower() in ("true", "input"), dict(side.files)
         for entry in git(root, "ls-files", "--eol", "-z", "--cached", "--others", "--exclude-standard").split("\0"):

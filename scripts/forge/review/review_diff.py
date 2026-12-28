@@ -57,9 +57,10 @@ def impact_command(args):
 
 def _sides(root, base, head, *, whole=False):
     """Both sides of the change, and by the reason what it changed that neither holds as a file: submodules, and links that lead nowhere here."""
-    rows = git(root, "-c", "diff.autoRefreshIndex=true", "diff", "--raw", "-z", "--no-renames", "--ignore-submodules=dirty", base, *([head] if head else []), "--").split("\0")
+    rows = git(root, "-c", "diff.autoRefreshIndex=true", "diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--ignore-submodules=dirty", base, *([head] if head else []), "--").split("\0")
     before, after = change_snapshot.compare(root, base, head, whole=whole)
-    modules, unread = [], [f"{name} (new)" for name in after.listed - before.listed if after.content(name) is None]
+    extra = {name: "" for name in after.listed - before.listed if after.content(name) is None}
+    modules, unread = [], [f"{name} (new)" for name in extra]
     for row, name in zip(rows[::2], rows[1::2]):
         old, new = row[1:7] == "160000", row[8:14] == "160000"
         if old or new:
@@ -68,7 +69,15 @@ def _sides(root, base, head, *, whole=False):
             unread.append(f"{name} (gone)")
         elif row[-1] != "D" and name in before.listed and after.content(name) is None:
             unread.append(name)
-    return before, after, {why: names for why, names in ((reading_order.MODULE, modules), (reading_order.UNREAD, unread)) if names}
+        else:
+            continue
+        # Raw worktree diffs use zeros for the destination. Ask Git for the checkout's actual gitlink.
+        if new and not head and not row.split()[3].strip("0"):
+            row = git(root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--submodule=short",
+                      "--ignore-submodules=dirty", base, "--", name)
+        extra[name] = row
+    apart = {why: names for why, names in ((reading_order.MODULE, modules), (reading_order.UNREAD, unread)) if names}
+    return before, after, apart, extra
 
 
 def _snapshots(root, args, gaps):
@@ -122,6 +131,16 @@ def _guards(function):
                 yield test.args[0].id, ast.unparse(test.args[1]), node.lineno
 
 
+def _excerpt(text: str, limit: int = 180) -> str:
+    """Keep generated identifiers and compound type expressions within a finding's display budget."""
+    if len(text) <= limit and len(json.dumps(text)) <= limit + 2:
+        return text
+    prefix = text[:limit]
+    while len(json.dumps(prefix)) > limit + 2:
+        prefix = prefix[:len(prefix) // 2]
+    return prefix + "…"
+
+
 def _weakened_guards(path, name, old, new, source):
     remaining = {(var, kind) for var, kind, _ in _guards(new)}
     for var, kind, line in _guards(old):
@@ -132,11 +151,12 @@ def _weakened_guards(path, name, old, new, source):
                 continue
             owner = call.func.value
             if isinstance(owner, ast.Name) and owner.id == var:
-                yield {"path": path, "line": call.lineno, "confidence": "candidate", "symbol": name,
-                       "evidence": source.splitlines()[call.lineno - 1].strip()[:180],
-                       "reason": f"The {kind} check at base line {line} {'is another one now' if any(var == other for other, _ in remaining) else 'was removed'}. "
-                                 f"{name} can call {var}.{call.func.attr}() on a different type.",
-                       "check": f"Pass a non-{kind} object with a recording {call.func.attr} method. "
+                label, method = _excerpt(kind), _excerpt(call.func.attr, 80)
+                yield {"path": path, "line": call.lineno, "confidence": "candidate", "symbol": _excerpt(name),
+                       "evidence": _excerpt(source.splitlines()[call.lineno - 1].strip()),
+                       "reason": f"The {label} check at base line {line} {'is another one now' if any(var == other for other, _ in remaining) else 'was removed'}. "
+                                 f"{_excerpt(name, 80)} can call {_excerpt(var, 80)}.{method}() on a different type.",
+                       "check": f"Pass a non-{label} object with a recording {method} method. "
                                 "Check the public error and zero calls."}
                 break
 
@@ -159,8 +179,11 @@ def _inspect(file: reading_order.File) -> dict[str, bool] | None:
             if name in new and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and isinstance(new[name], type(node)):
                 dropped.extend(_weakened_guards(file.path, name, node, new[name], file.after))
     file.findings = dropped[:MOST]
-    if len(dropped) > MOST:
-        file.findings[-1]["reason"] += f" So may {len(dropped) - MOST} more functions here."
+    # A long path is repeated for every candidate. Reserve room for the patch and the file record.
+    while len(file.findings) > 1 and len(json.dumps(file.findings)) > reading_order.ROOM // 2:
+        file.findings.pop()
+    if len(dropped) > len(file.findings):
+        file.findings[-1]["reason"] += f" So may {len(dropped) - len(file.findings)} more functions here."
     return names | dict.fromkeys(sorted(new.keys() - old.keys()), False)
 
 
@@ -315,7 +338,7 @@ def _review(args) -> dict[str, Any]:
     root, about = repo_root(Path(args.target_dir)), []
     if args.pr and args.argv:
         raise ValueError("Remote PR code is read-only. Inspect and trust it before probing a local --head.")
-    base, head, apart = _snapshots(root, args, about)
+    base, head, apart, extra = _snapshots(root, args, about)
     old, new = base.sources(), head.sources()
     told = change_snapshot.as_told(root, base, head)
     changed = base.differing(told)
@@ -324,6 +347,8 @@ def _review(args) -> dict[str, Any]:
             raise ValueError("Comparison incomplete. " + " ".join(_within(base.gaps + head.gaps, GAPS)))
         raise ValueError("No changed files found between the selected revisions.")
     files, others = reading_order.read(base, told, changed)
+    # A file replacing a submodule or unreadable link has two explanations but only one path.
+    file_count = len(changed | extra.keys()) - sum(bool(file.was) for file in files)
     users = _Users(old, new)
     unread = users.old_imports(files, head.listed)
     names = {file.path: _inspect(file) for file in files if change_snapshot.SOURCE_SUFFIXES & {Path(file.path).suffix, Path(file.was).suffix}}
@@ -333,7 +358,10 @@ def _review(args) -> dict[str, Any]:
     apart = others | {why: sorted(held) for why, held in apart.items()}
     parts = reading_order.parts(files) or [[]]
     not_shown, names_of_all = reading_order.not_shown(apart, parts[0])
-    digest = hashlib.sha256(json.dumps([[[piece.shown() for piece in part] for part in parts], not_shown, names_of_all]).encode()).hexdigest()
+    # A binary edit or a change beyond a line's preview can leave every displayed page identical.
+    pages = [[piece.shown() for piece in part] for part in parts]
+    identity = [base.revision, head.revision, base.digest(), told.digest(), sorted(extra.items()), pages, not_shown, names_of_all]
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     if args.digest and not digest.startswith(args.digest):
         raise ValueError("The change is another one now than when you read its first part. Start again without --part and --digest.")
     count = len(parts) + len(names_of_all)
@@ -354,7 +382,7 @@ def _review(args) -> dict[str, Any]:
         "Check imports and side effects, as no changed declaration was found in": [file.path for file in here if names.get(file.path) == {} and file.patch]}
     gaps = [*(["No check ran. Confirm each candidate with a targeted reproduction."] if first and not reproduction else []), *about,
             *(f"{doubt} {reading_order.some(held)}." for doubt, held in doubts.items() if held), *users.gaps, *(unread + base.gaps + base.unread + head.gaps + head.unread if first else [])]
-    return {"success": True, "base": base.revision, "head": head.revision, "digest": digest, "file_count": len(files) + sum(map(len, apart.values())),
+    return {"success": True, "base": base.revision, "head": head.revision, "digest": digest, "file_count": file_count,
             **({"part": args.part, "parts": count} if count > 1 else {}),
             **({"order": reading_order.plan(parts, len(names_of_all))} if first and not last else {}),
             **({} if last else {"next_command": _next(args, base.revision, head.revision, digest)}),
