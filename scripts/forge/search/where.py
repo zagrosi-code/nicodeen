@@ -15,6 +15,7 @@ from typing import Any
 from ..changes import changed_file as _changed_file
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
+from ..changes import whose_files as _whose_files
 from ..core import output as _output
 from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
@@ -90,7 +91,7 @@ def _also(root: Path, sources: Sources, finder: _test_finder.Tests, words: Mappi
     """Other files that are named so: documents, settings, and code that is called like a test."""
     found = []
     for path in sources.names.keys() - sources.hidden:
-        if not (_own_code.is_code(path) or _recognize_tests.is_test_path(f"{PurePosixPath(path).parent}/x") or _own_code.TRIES.search(path)):
+        if not (_whose_files.is_code(path) or _recognize_tests.is_test_path(f"{PurePosixPath(path).parent}/x") or _whose_files.TRIES.search(path)):
             named = _code_search.named(PurePosixPath(path).name)
             if held := sum(word in named for word in words):
                 found.append((-held, path.count("/"), path))

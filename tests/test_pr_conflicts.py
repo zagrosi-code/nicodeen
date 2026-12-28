@@ -529,6 +529,21 @@ def test_files_that_a_tool_writes(parted, tool):
     assert not report["findings"] and report["wrote"] == 0 and "a tool writes them" in "\n".join(tool._text(report))
 
 
+@pytest.mark.parametrize("beside", ["src/vendor/notes.txt", "src/vendor/modules.txt"])
+def test_a_folder_that_only_sounds_like_a_tools(parted, tool, beside):
+    """People's own code in `vendor` is merged like any other. What a package manager put there is made anew."""
+    file, made = "src/vendor/pay.py", beside.endswith("modules.txt")
+    root = parted({file: SUM + "tax = 1\n"}, {file: SUM + "fee = 2\n"}, {file: SUM, beside: ""})
+    assert tool.check(root, "main")["generated"] == [file] * made
+    merge(root, {file: SUM + "tax = 1\n"})
+    assert told(tool.check(root)) == ({} if made else {file: [("lost", 3, ("main", "gone", ["fee = 2"]))]})
+
+
+def test_an_import_of_a_file_that_moved_within_such_a_folder(parted, tool):
+    root = parted({"shop/out/store.py": None, "shop/out/shelf.py": SUM}, {"app.py": "from shop.out.store import total\n"}, {"shop/out/store.py": SUM})
+    assert [(lead["kind"], lead["name"], lead["used_at"]) for lead in tool.check(root, "main")["leads"]] == [("moved", "shop/out/store.py", ["app.py:1"])]
+
+
 def test_a_file_that_goes_by_another_name(parted, tool):
     """Renamed by one side and changed by the other; renamed by both; and two migrations, of which one got the next number."""
     longer, table = BODY + KEPT, "create table fee_@;\nalter table fee_@ add a;\nselect 7;\n"

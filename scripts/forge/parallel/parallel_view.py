@@ -256,8 +256,8 @@ class Picture:
                                    "end that process and use parallel run: nothing is lost."}
         if self.work.tasks:
             barred = self.barred(stages)
-            new = self.next(stages)[0] and not (barred and barred.issuperset(self.run.options.get("host") or barred))
-            others = new or any(found.now not in WAITING for found in stages.values())
+            none = barred and barred.issuperset(self.run.options.get("host") or barred)  # No host starts anything new.
+            others = not none and self.next(stages)[0] or any(found.now not in WAITING and not (none and found.now == NEW) for found in stages.values())
             first = {"next_action": ("run this again at once, so that the others go on, and settle these meanwhile:" if others else
                                      "settle these, and then go on with this:")} if decide and not self.run.by_hand else {}
             return {**first, "next_command": go_on(self.run)}

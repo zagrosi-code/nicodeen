@@ -14,7 +14,8 @@ from . import change_snapshot as _change_snapshot
 from . import git_listing as _git_listing
 from . import integrity as _integrity
 from . import provenance as _provenance
-from .changed_file import GENERATED, HASH, SCRIPTS, SLASH, Changed, split_lines
+from .changed_file import HASH, SCRIPTS, SLASH, Changed, split_lines
+from .whose_files import MIGRATIONS, Others
 
 
 @dataclass(frozen=True)
@@ -90,7 +91,7 @@ def commit_diff(root: Path, base: str, head: str) -> str:
     return _integrity._checked(result, "compare the commits").stdout.decode("utf-8", "replace")
 
 
-def _why_unread(change: _integrity.FileChange, project: _change_snapshot.Look) -> str | None:
+def _why_unread(change: _integrity.FileChange, project: _change_snapshot.Look, others: Others) -> str | None:
     """Why no rule reads a changed file's lines, or None when they do."""
     data, suffix = project.texts.get(change.path), PurePosixPath(change.path).suffix.lower()
     if change.status == "D":
@@ -100,7 +101,7 @@ def _why_unread(change: _integrity.FileChange, project: _change_snapshot.Look) -
     if suffix not in HASH and suffix not in SLASH:
         return f"no rules for {suffix or 'its kind of'} files"
     built = suffix in SCRIPTS and len(data) > 5000 and len(data) > 300 * (data.count(b"\n") + 1)
-    if GENERATED.search(change.path) or _changed_sources.GENERATED.search(data[:2000]) or built:
+    if change.path in others or MIGRATIONS.search(change.path) or _changed_sources.GENERATED.search(data[:2000]) or built:
         return "generated"
     return None if change.hunks or change.status != "M" else "no lines that Git shows"
 
@@ -112,9 +113,9 @@ def changed_files(root: Path, base: str, head: str | None) -> tuple[list[Changed
     project = _change_snapshot.look(root, head, first={change.path for change in changes})
     olds = {change.old_path or change.path for change in changes if change.status not in "AD"}
     before = _change_snapshot.look(root, base, first=olds, others=False).texts if olds else {}
-    files = []
+    files, others = [], Others({*project.names, *(change.path for change in changes)})
     for change in changes:
-        why = _why_unread(change, project)
+        why = _why_unread(change, project, others)
         now = project.texts.get(change.path) if change.status != "D" else None
         files.append(Changed(change.path, change.status, split_lines(now or b""), [number for hunk in change.hunks for number, _ in hunk.added] if now is not None else [],
                              [text for hunk in change.hunks for _, text in hunk.removed],

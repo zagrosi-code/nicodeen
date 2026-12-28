@@ -14,8 +14,9 @@ from typing import NamedTuple
 from ..changes import diffs as _diffs
 from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
+from ..changes.whose_files import CODE
 from .code_search import Place, named, place
-from .own_code import CODE, NO_TEXT, Sources
+from .own_code import NO_TEXT, Sources
 from .request_words import COMMON, asked
 
 PARTIAL = "This partial clone lacks the older versions of files that past changes are read from. Fetch them once: git fetch --refetch --no-filter"

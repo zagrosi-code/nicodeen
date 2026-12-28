@@ -20,6 +20,7 @@ from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
 from ..changes import path_kinds as _path_kinds
 from ..changes import provenance as _provenance
+from ..changes import whose_files as _whose_files
 from ..checks import run_counts as _run_counts
 from ..core import child_process as _child_process
 from ..core import git_files as _git_files
@@ -92,7 +93,7 @@ def _belongs(test: str, code: str) -> bool:
     return one <= other or other <= one
 
 
-def _rewritten(checkout: Path, setup: dict[str, str], chain: list[str]) -> list[tuple[int, dict[str, Any]]]:
+def _rewritten(checkout: Path, setup: dict[str, str], chain: list[str], others: _whose_files.Others) -> list[tuple[int, dict[str, Any]]]:
     """Lines that one step writes and a later one replaces or removes. A line that only moved is not written again."""
     found = []
     for later in range(2, len(chain)):
@@ -101,7 +102,7 @@ def _rewritten(checkout: Path, setup: dict[str, str], chain: list[str]) -> list[
         for change in _integrity.parse_diff(diff):
             gone = {number for hunk in change.hunks for number, text in hunk.removed if re.search(r"\w", text)}
             name = change.old_path or change.path
-            if len(gone) <= REWRITTEN or change.gitlink or _path_kinds.kind(name) == "generated":
+            if len(gone) <= REWRITTEN or change.gitlink or name in others:
                 continue
             blamed = _read(checkout, setup, "blame", "-l", "-s", "-C", f"{chain[0]}..{chain[later - 1]}", "--", name).split("\n")
             owners = Counter(line.split(" ", 1)[0] for number, line in enumerate(blamed, 1) if number in gone)
@@ -112,22 +113,22 @@ def _rewritten(checkout: Path, setup: dict[str, str], chain: list[str]) -> list[
     return found
 
 
-def _leads(changes: list[list[dict[str, Any]]]) -> list[tuple[int, dict[str, Any]]]:
+def _leads(changes: list[list[dict[str, Any]]], others: _whose_files.Others) -> list[tuple[int, dict[str, Any]]]:
     """What makes a step harder to review than it has to be."""
     found: list[tuple[int, dict[str, Any]]] = []
     code: dict[tuple[str, str], dict[int, str]] = {}
     for index, rows in enumerate(changes, 1):
-        size = sum(row["added"] + row["removed"] for row in rows if _path_kinds.kind(row["path"]) == "code")
+        size = sum(row["added"] + row["removed"] for row in rows if _path_kinds.kind(row["path"], others) == "code")
         if not rows:
             found.append((index, {"kind": "empty", "text": "It changes nothing."}))
         if size > _pr_ready.LARGE:
             found.append((index, {"kind": "large", "lines": size, "text": f"{size:,} changed lines of code: split it again, or say where to look first."}))
         for row in rows:
             count = row["added"] + row["removed"]
-            if row["old"] and count > MOVED and _path_kinds.kind(row["path"]) in ("code", "tests"):
+            if row["old"] and count > MOVED and _path_kinds.kind(row["path"], others) in ("code", "tests"):
                 found.append((index, {"kind": "moved-and-changed", "path": row["path"], "lines": count,
                                       "text": f"{row['old']} becomes {row['path']} and changes {count} lines: move it in a step of its own."}))
-            if _path_kinds.kind(row["path"]) == "code" and row["added"]:
+            if _path_kinds.kind(row["path"], others) == "code" and row["added"]:
                 code.setdefault(_subject(row["path"]), {})[index] = row["path"]
         for row in rows:
             path, homes = row["path"], {}
@@ -253,7 +254,8 @@ def check(root: Path, whole: str, steps: list[str], base: str | None, argv: list
             chain.append(git("commit-tree", "HEAD^{tree}", "-p", chain[-1], "-m", name))  # One commit per step, so blame names steps.
             changes.append(_numbers(checkout, setup, chain[-2], chain[-1]))
             row |= {"files": len(changes[-1]), "lines": sum(change["added"] + change["removed"] for change in changes[-1]), "look_at": []}
-        for index, lead in [*_leads(changes), *_rewritten(checkout, setup, chain)]:
+        others = _whose_files.Others({*git("ls-files", "-z").split("\0"), *(row["path"] for rows in changes for row in rows)})
+        for index, lead in [*_leads(changes, others), *_rewritten(checkout, setup, chain, others)]:
             report["steps"][index - 1]["look_at"].append(lead)
         ends = git("rev-parse", "HEAD^{tree}")
         report["same"] = ends == wanted

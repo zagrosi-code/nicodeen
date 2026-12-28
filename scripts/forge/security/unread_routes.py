@@ -75,7 +75,7 @@ def _holds(sources: Sources, name: str, pattern: re.Pattern[str]) -> re.Match[st
 
 def _hands_on(sources: Sources, name: str) -> bool:
     """Whether a file whose place is an address only says `export * from "./orders"`."""
-    return (bool(STARS.search(sources.code[name])) and is_addressed(name, sources.settings)
+    return (bool(STARS.search(sources.code[name])) and is_addressed(name, sources.settings, sources.others)
             and any(is_hosted(sources, name) if place is HOSTED else not place.needs.pattern for place, _, _ in placed(name, sources.settings)))
 
 

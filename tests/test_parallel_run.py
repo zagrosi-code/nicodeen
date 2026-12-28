@@ -194,6 +194,23 @@ def test_a_limit_waits_for_somebody(runtime, hosts, tmp_path):
     assert [entry["host"] for entry in (*hosts.log(ONE), *hosts.log(TWO))] == ["claude", "claude", "codex", "codex"]
 
 
+@pytest.mark.parametrize(("workers", "late"), [("1", "free"), ("2", "launch")])
+def test_a_limit_counts_from_the_moment_it_is_there(runtime, hosts, tmp_path, monkeypatch, workers, late):
+    """The first agent ends while the build looks for a host that is free, or before it starts the second one."""
+    repo, real = plan_repo(tmp_path, PAIR), getattr(runtime.parallel_build.Build, late)
+
+    def then_it_ends(at_work, *args, **options):
+        found = real(at_work, *args, **options)
+        until(lambda: ONE not in (stages := at_work.stages()) or stages[ONE].now != "works")
+        return found
+
+    hosts.play(one=["limit", "build"])
+    monkeypatch.setattr(runtime.parallel_build.Build, late, then_it_ends)
+    report = build(runtime, repo, "--host", "claude", "--workers", workers, code=1)
+    assert not hosts.log(TWO) and report["next_action"].startswith("settle these, and then go on with this"), report
+    assert do(runtime, report["decide"][0]["ways"]["go on with Codex from here on"])["state"] == "in"
+
+
 def test_a_section_stays_with_the_host_it_was_given_to(runtime, hosts, tmp_path):
     """The others go on with those of the build."""
     repo = plan_repo(tmp_path, PAIR)

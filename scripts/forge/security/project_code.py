@@ -9,10 +9,11 @@ import re
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
-from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
+from ..changes import whose_files as _whose_files
 from ..core import recognize_tests as _recognize_tests
+from ..core import tool_files as _tool_files
 from ..plan import evidence as _evidence
 from .addresses import NOTHING, addresses
 from .caller_checks import OPTIONAL
@@ -67,12 +68,14 @@ class Sources:
         self.root = root
         self.names = [path.as_posix() for path in _evidence.evidence_files(root)]
         try:
-            listed = _provenance.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", check=False) or ""
+            said = _provenance.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", check=False) or ""
         except ValueError:  # Git is missing.
-            listed = ""
+            said = ""
+        listed = {name for name in said.split("\0") if name}
+        self.others = _whose_files.Others(listed or self.names)
         self.settings = settings_of(self.names, self.text)
-        # An address can hold a word such as `build`, which elsewhere names what a tool made.
-        self.names += sorted({name for name in listed.split("\0") if name and is_addressed(name, self.settings) and os.path.isfile(root / name)}.difference(self.names))
+        # What Git lists in a folder called `build` can be the project's own, and an address can hold such a word.
+        self.names += sorted(name for name in listed.difference(self.names) if (is_addressed(name, self.settings, self.others) or self._built_with(name)) and os.path.isfile(root / name))
         self.code: dict[str, str] = {}
         self.tests: dict[str, str] = {}
         self.large: list[str] = []
@@ -83,16 +86,20 @@ class Sources:
                     self.large.append(name)
                 if "#[cfg(test)]" in text and name.endswith(".rs"):
                     text = without_rust_tests(text)
-                if is_addressed(name, self.settings):
+                if is_addressed(name, self.settings, self.others):
                     self.code[name] = text
                 elif _recognize_tests.is_test_path(name) and (_recognize_tests.is_test_path(f"{PurePosixPath(name).parent}/x") or OWN_TEST.search(name) or TESTS.search(text) or not makes_routes(name, text)):
                     self.tests[name] = text
-                elif not _changed_file.GENERATED.search(name):
+                elif name not in self.others:
                     self.code[name] = text
         self._read: dict[str, Code] = {}
         self.modules = ModuleFiles(self.code, self.names, self.text, self.read)
         self.go = GoNames([name for name in self.code if name.endswith(".go")], self.names, self.text, self.read)
         self.scripts = ScriptNames(self.modules, self.read)
+
+    def _built_with(self, name: str) -> bool:
+        """Whether people wrote what stands in a folder called `build`."""
+        return "build" in PurePosixPath(name).parts[:-1] and name not in self.others and not _tool_files.in_tool_folder(name)
 
     def text(self, name: str) -> str:
         return written(self.root / name)
@@ -104,7 +111,7 @@ class Sources:
         return self._read[name]
 
     def _own(self, name: str) -> str:
-        """The text of a file, without the tests that Rust keeps in it; also of one that is no code of this project's own, such as a migration."""
+        """The text of a file, without the tests that Rust keeps in it; also of one that is no code of this project's own."""
         return self.code[name] if name in self.code else self.text(name)
 
     def line(self, name: str, at: int) -> int:

@@ -132,7 +132,7 @@ def start(args: argparse.Namespace) -> int:
         # Handed out by a command that ended too early, or with words that nobody used yet.
         silent = [worker for worker in found.open_workers if not worker.attempts or not worker.attempts[-1].folder and _worker.pulse(found, worker).now == _worker.NONE]
         rows, failed = [], {}
-        for worker in [*silent, *build.hand_out()]:
+        for worker in [*silent, *build.hand_out(build.stages())]:
             host = build.host(worker) if not worker.attempts else worker.attempts[-1].host
             if args.launch:
                 why = build.launch(worker, host, _worker.FIRST)

@@ -401,7 +401,8 @@ def _lost(worker: _ledger.Worker, marked: Collection[str]) -> Iterator[Finding]:
         case = replace(case, result=None, sides=(("its own side", case.sides[0][1]), (others, case.sides[1][1])))  # Against the files as they are now.
         sides = [_pr_conflicts._changes(git, case.start, side, "--") for _, side in case.sides]
         unmerged = git.names("diff", "--name-only", "--diff-filter=U", "-z")
-        judged, waiting = _pr_conflicts._judged(git, case, _merge_trial.run(git, case, unmerged), sides, _pr_conflicts._on_disk(git, case, sides), None, unmerged)
+        judged, waiting = _pr_conflicts._judged(git, case, _merge_trial.run(git, case, unmerged), sides, _pr_conflicts._on_disk(git, case, sides), None,
+                                                  _pr_conflicts._others(git, case, sides), unmerged)
     lost: dict[str, list[str]] = {name: ["it clashes, and nobody has settled it. Change it, or `git add` it if it stays so"]
                                   for name in sorted(waiting) if _from_target(worker, name) not in marked}
     for item in judged["findings"]:

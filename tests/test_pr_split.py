@@ -198,8 +198,8 @@ def test_a_branch_that_conflicts_with_its_newer_base_is_named(repo):
 
 def test_what_a_reviewer_would_read_twice(repo):
     step(repo, "whole", "main", {"src/rates.py": lines(30, "rate"), "src/keep.py": lines(30), "package-lock.json": lines(30, "two")})
-    step(repo, "one", "main", {"src/rates.py": lines(30, "draft"), "src/keep.py": lines(30), "package-lock.json": lines(30, "one")})
-    step(repo, "two", "one", {"src/rates.py": lines(30, "rate"), "package-lock.json": lines(30, "two")})
+    step(repo, "one", "main", {"src/rates.py": lines(30, "draft"), "src/keep.py": lines(30), "package-lock.json": lines(30, "one"), "build/steps.py": lines(30, "draft")})
+    step(repo, "two", "one", {"src/rates.py": lines(30, "rate"), "package-lock.json": lines(30, "two"), "build/steps.py": lines(30, "step")})
     report = split(repo, "whole", "one", "two")
     assert looks(report) == [["rewritten"], []] and report["steps"][0]["look_at"][0]["lines"] == 30
     assert "Step 2 changes or removes 30 lines of src/rates.py that this step writes." in report["steps"][0]["look_at"][0]["text"]

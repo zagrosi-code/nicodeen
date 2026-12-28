@@ -21,6 +21,7 @@ from ..changes import leftover_files as _leftover_files
 from ..changes import leftovers as _leftovers
 from ..changes import path_kinds as _path_kinds
 from ..changes import provenance as _provenance
+from ..changes import whose_files as _whose_files
 from ..core import output as _output
 from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
@@ -250,14 +251,14 @@ def _weaker(root: Path, base: str, head: str) -> list[dict[str, Any]]:
     return _integrity.weakened(_change_range.commit_diff(root, base, head))
 
 
-def _held(path: str, text: str) -> list[tuple[int, str, str]]:
+def _held(path: str, text: str, others: _whose_files.Others) -> list[tuple[int, str, str]]:
     """The secrets in a file, or in the lines added to it: the line, what it is, and its text."""
     if _security_scan.ENV_FILE.search(path) and _security_scan.holds_secrets(text):
         return [(1, "the secrets of a settings file", "")]
-    return _security_scan.secrets_in(path, text, code=_path_kinds.kind(path) in ("code", "tests"))
+    return _security_scan.secrets_in(path, text, code=_path_kinds.kind(path, others) in ("code", "tests"))
 
 
-def _secrets(root: Path, base: str, files: list[_changed_file.Changed], gaps: list[str]) -> list[dict[str, Any]]:
+def _secrets(root: Path, base: str, files: list[_changed_file.Changed], gaps: list[str], others: _whose_files.Others) -> list[dict[str, Any]]:
     """The files that would give a secret away. Every commit of the branch counts, as its history keeps what a later one took out."""
     try:
         log = _provenance.git(root, "-c", "core.quotePath=true", "-c", f"core.bigFileThreshold={_change_snapshot.MAX_TEXT}", "log", "--format=%x00%h", "--patch", "--unified=0",
@@ -270,12 +271,12 @@ def _secrets(root: Path, base: str, files: list[_changed_file.Changed], gaps: li
     added += [("HEAD", file.path, [file.line(number) for number in sorted(file.added)]) for file in files if not file.unread]  # A merge can bring one too.
     found: dict[str, dict[str, tuple[str, str]]] = {}  # By file each secret, with what it is and the newest commit that added it.
     for commit, path, lines in added:
-        for _, what, secret in _held(path, "\n".join(lines)):
+        for _, what, secret in _held(path, "\n".join(lines), others):
             found.setdefault(path, {}).setdefault(secret, (what, commit))
     problems = []
     for path, secrets in sorted(found.items()):
         now = _provenance.git(root, "show", f"HEAD:{path}", check=False)
-        here = next(((line, what) for line, what, secret in _held(path, now or "") if secret in secrets), None)
+        here = next(((line, what) for line, what, secret in _held(path, now or "", others) if secret in secrets), None)
         what, commit = next(iter(secrets.values()))
         said = f"It holds {here[1]}" if here else f"Commit {commit} holds {what}, which the history keeps although a later commit took it out"
         more = len(secrets) - 1
@@ -363,7 +364,8 @@ def check(root: Path, base: str | None, body: str | None, title: str, since: str
     dirty = _uncommitted(root, body_file)
     # A check that ran on code which the commit lacks proves nothing about the commit.
     proof = _finish_check.proof(root) if all(PurePosixPath(name).suffix.lower() in _finish_check.IDLE or _finish_check.OURS.search(name) for name in dirty) else None
-    problems = _secrets(root, start.commit, files, gaps) + _branch_problems(root, start, tip, files, about, dirty, gaps)
+    others = _whose_files.Others({*present.names, *(file.path for file in files)})
+    problems = _secrets(root, start.commit, files, gaps, others) + _branch_problems(root, start, tip, files, about, dirty, gaps)
     if since:
         told = {(problem["kind"], problem["text"]) for problem in problems}
         problems += [problem for problem in _since(root, since, start.commit) if (problem["kind"], problem["text"]) not in told]
@@ -371,7 +373,7 @@ def check(root: Path, base: str | None, body: str | None, title: str, since: str
         problems += _text_problems(root, body, title, files, present, start.commit, about, packages, proof)
     sizes: Counter[str] = Counter()
     for file in files:
-        sizes[_path_kinds.kind(file.path, file.unread == "generated")] += len(file.added) + len(file.removed)
+        sizes[_path_kinds.kind(file.path, others, file.unread == "generated")] += len(file.added) + len(file.removed)
     if sizes["code"] > LARGE:
         problems.append(_problem("large", f"{sizes['code']:,} changed lines of code.", "Split it into steps that each work, or say where to look first."))
     left = [lead for lead in leads if lead.kind != "dependency"]

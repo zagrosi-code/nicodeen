@@ -136,10 +136,10 @@ class Build(_view.Picture):
         return {"model": own.get("model") or options.get("model", {}).get(host, ""), "minutes": own.get("minutes") or options.get("minutes", MINUTES),
                 "more": [*options.get("more", {}).get(host, []), *own.get("more", [])]}
 
-    def hand_out(self) -> list[_ledger.Worker]:
+    def hand_out(self, stages: dict[str, _view.Stage]) -> list[_ledger.Worker]:
         """Give each section that can go on now a worktree with everything in it."""
         self.unseen = {}
-        names, _ = self.next(self.stages())
+        names, _ = self.next(stages)
         if names and (left := _packet.uncommitted(Path(self.run.root), self.plans, untracked=False)):
             self.unseen = dict.fromkeys(names, f"no commit has your changes to {_wording.some(left)}, so it would not see them. Commit them or set them aside")
             return []
@@ -195,6 +195,13 @@ class Build(_view.Picture):
             if self.stopped:  # Whoever did that did not see this agent yet.
                 _worker.stop(self.run, worker)
         return "the build was stopped meanwhile" if self.stopped else ""
+
+    def begin(self, worker: _ledger.Worker) -> bool:
+        """Start the first agent on a section, unless its hosts are all at their limit; whether there was one for it."""
+        free = self.free(self.stages())
+        if free and not self.launch(worker, self.host(worker, free), _worker.FIRST):
+            self.say(f"{worker.section} is being built with {_hosts.NAMES[worker.attempts[-1].host]}")
+        return bool(free)
 
     def _trouble(self, worker: _ledger.Worker, kind: str, says: str) -> None:
         """Note what the coordinator has to repair before a section can go on."""
@@ -279,10 +286,10 @@ class Build(_view.Picture):
             did = did or needed
         if self.stopped:
             return did
-        if (free := self.free(self.stages())) and (handed := self.hand_out()):
+        stages = self.stages()  # Read once: an agent that ends now, at the limit of its host, leaves room for another one but no host.
+        if self.free(stages) and (handed := self.hand_out(stages)):
             for worker in handed:
-                if not self.launch(worker, self.host(worker, free), _worker.FIRST):
-                    self.say(f"{worker.section} is being built with {_hosts.NAMES[worker.attempts[-1].host]}")
+                self.begin(worker)
             return True
         if ready := [self.run.workers[name] for name, found in self.stages().items() if found.now == _view.READY]:
             worker = max(ready, key=self.first)
@@ -303,16 +310,15 @@ class Build(_view.Picture):
         """Do what one section needs next, if it needs anything now."""
         before = worker.checked
         found = self.look(worker)
-        if found.now == _view.NEW and (free := self.free(self.stages())):
-            self.launch(worker, self.host(worker, free), _worker.FIRST)
-        elif found.now in {_view.BACK, _view.AGAIN}:
+        if found.now == _view.NEW and self.begin(worker):
+            return True
+        if found.now in {_view.BACK, _view.AGAIN}:
             why = {_view.AGAIN: _worker.ASKED if found.kind in {_view.STOPPED, _view.LIMIT} else _worker.AGAIN}.get(
                 found.now, _worker.MERGED if found.kind in _worker.CAME_IN else _worker.BACK)
             self.say(f"{worker.section} {found.now}" + (f": {found.says}" if found.says else ""))  # Why it goes back was told already.
             self.send(worker, why, list(found.open))
-        else:
-            return worker.checked != before
-        return True
+            return True
+        return worker.checked != before
 
     def first(self, worker: _ledger.Worker) -> tuple[bool, bool, bool, float]:
         """What comes in before others: one whose merge is here and not proved yet, then one that settled a clash, and then the one that holds up most.

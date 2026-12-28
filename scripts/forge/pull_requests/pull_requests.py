@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from functools import cache
 import json
@@ -15,6 +16,7 @@ from typing import Any, NamedTuple
 
 from ..changes import path_kinds as _path_kinds
 from ..changes import provenance as _provenance
+from ..changes import whose_files as _whose_files
 from ..core import child_process as _child_process
 from ..core import output as _output
 from ..core import recognize_tests as _recognize_tests
@@ -340,10 +342,10 @@ def _blocked(pull: dict[str, Any]) -> list[str]:
 
 # Sorting the open ones.
 
-def _row(pull: dict[str, Any], sharing: dict[str, list[int]]) -> dict[str, Any]:
+def _row(pull: dict[str, Any], sharing: dict[str, list[int]], others: _whose_files.Others) -> dict[str, Any]:
     checks = _checks(pull)
     files = pull["files"]["nodes"]
-    paths = [item["path"] for item in files if not _path_kinds.made(item["path"])]
+    paths = [item["path"] for item in files if item["path"] not in others]
     kinds = {path: _path_kinds.risks_of(path) for path in paths}
     risks = [name for name in _path_kinds.RISKS if any(name in kinds[path] and not _recognize_tests.is_test_path(path) for path in paths)]
     if any(item["changeType"] == "DELETED" and _recognize_tests.is_test_path(item["path"]) for item in files):
@@ -360,28 +362,36 @@ def _row(pull: dict[str, Any], sharing: dict[str, list[int]]) -> dict[str, Any]:
               *(["changes requested"] if pull["reviewDecision"] == "CHANGES_REQUESTED" else []),
               *([_wording.plural(open_threads, "open thread")] if open_threads else [])]
     missing = [*(["no description"] if len(pull["bodyText"].strip()) < 40 else []), *(["code without tests"] if code and not tested else [])]
-    others = Counter(other for path in paths for other in sharing[path] if other != pull["number"])
+    beside = Counter(other for path in paths for other in sharing[path] if other != pull["number"])
     pile = ("waiting for the author" if author else "ask the author first" if "no description" in missing and code
             else "read closely" if risks or unread or code > 400 else "quick read")
     return {"number": pull["number"], "title": pull["title"], "url": pull["url"], "author": (pull["author"] or {}).get("login") or "deleted account",
             "opened": pull["createdAt"][:10], "pile": pile, "why": author or risks + missing + ([f"{code} lines of code"] if code > 400 else []) + unread,
             "lines": pull["additions"] + pull["deletions"], "files": pull["changedFiles"], "issue": bool(pull["closingIssuesReferences"]["totalCount"]),
-            "approved": pull["reviewDecision"] == "APPROVED", "same_files_as": [number for number, _ in others.most_common()],
+            "approved": pull["reviewDecision"] == "APPROVED", "same_files_as": [number for number, _ in beside.most_common()],
             "look_at": [path for path in paths if any(risk in kinds[path] for risk in risks)]}
 
 
 PILES = ("read closely", "quick read", "ask the author first", "waiting for the author")
 
 
+def _names(root: Path, place: tuple[str, str, str], pulls: list[dict[str, Any]]) -> Iterator[str]:
+    """The files that the pull requests change, and all others where this is a checkout of their repository."""
+    yield from (item["path"] for pull in pulls for item in pull["files"]["nodes"])
+    if place in _fetched(root).values():
+        yield from map(os.fsdecode, _provenance.tracked_names(root))
+
+
 def queue(root: Path, name: str | None) -> dict[str, Any]:
     place = repositories(root, name)[0]
     pulls = _query(place, QUEUE)["pullRequests"]
+    others = _whose_files.Others(_names(root, place, pulls["nodes"]))
     sharing: dict[str, list[int]] = {}
     for pull in pulls["nodes"]:
         for item in pull["files"]["nodes"]:
-            if not _path_kinds.made(item["path"]):
+            if item["path"] not in others:
                 sharing.setdefault(item["path"], []).append(pull["number"])
-    rows = sorted((_row(pull, sharing) for pull in pulls["nodes"]), key=lambda row: (PILES.index(row["pile"]), row["approved"], row["opened"]))
+    rows = sorted((_row(pull, sharing, others) for pull in pulls["nodes"]), key=lambda row: (PILES.index(row["pile"]), row["approved"], row["opened"]))
     return {"success": True, "repository": "/".join(place[1:]), "read_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "open": pulls["totalCount"],
             "not_read": _beyond(pulls), "pulls": rows, "note": "Sorted by paths, size and state alone: this says where to look first, never that a change is safe."}
 
