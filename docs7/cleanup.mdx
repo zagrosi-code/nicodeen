@@ -37,9 +37,13 @@ Files nobody asked for (1)
   notes.md  notes about the work
 ```
 
-It also finds commented-out code, comments that repeat the next line, functions that exist
-elsewhere or that nothing calls, and new packages, which nicodeen [looks up](/packages) before you install them.
-Every line is a lead to judge, and nothing here blocks a commit. To look yourself:
+`deep-branch` lists four nested conditions or loops in Python and braced JavaScript
+or TypeScript with indented, single-line headers. Moving a whole path stays quiet.
+Moving a condition deeper can trigger a lead. Test the result and an earlier exit.
+
+It also finds commented-out code, redundant comments, copied or unused functions and
+new packages, which nicodeen [looks up](/packages) before you install them.
+Every lead is advisory. Run the check yourself with this command.
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)

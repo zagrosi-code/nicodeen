@@ -172,6 +172,61 @@ def test_what_the_text_leaves_out(repo):
     assert not [kind for kind in kinds(ready(repo, body=GOOD + "Adds left-pad and a migration, removes the loader and its CI step.")) if kind == "unsaid"]
 
 
+def test_new_sibling_ignores_inline_comments_in_the_old_guard(repo):
+    path = "src/paint.ts"
+    outer = "if (a) {\n  if (b) {\n    if (c) {\n"
+    guard = '      if (ink === "red") {\n        draw();\n      }\n'
+    end = "    }\n  }\n}\n"
+    commit(repo, {path: outer + guard + end})
+    edited = guard.replace(") {", ") /* warm */ {")
+    branch(repo, {path: outer + edited + guard.replace("red", "tan") + end})
+    lead, = ready(repo)["leftovers"]
+    assert (lead["kind"], lead["line"]) == ("deep-branch", 7)
+    assert "1, 2, 3, 7" in lead["text"] and "tan" not in lead["text"]
+
+
+def test_depth_limit_reports_only_the_first_crossing(repo):
+    path = "src/paint.py"
+    original = "if a:\n    if b:\n        if c:\n            if d:\n                draw()\n"
+    commit(repo, {path: original})
+    changed = original.replace("if d:", "if d:  # ready").replace("draw()", "if e:\n                    draw()")
+    branch(repo, {path: changed})
+    assert ready(repo)["leftovers"] == []
+
+
+def test_new_guard_location_ignores_a_comment_on_the_outer_condition(repo):
+    path = "src/sky.py"
+    before = "if a:\n    if b:\n        if c:\n            wait()\n        if d:\n            walk()\n"
+    commit(repo, {path: before})
+    branch(repo, {path: "if a:  # clear\n    if b:\n        if c:\n            wait()\n            if d:\n                walk()\n"})
+    lead, = ready(repo)["leftovers"]
+    assert (lead["kind"], lead["line"]) == ("deep-branch", 5)
+
+
+@pytest.mark.parametrize("prepend,line", [(False, 7), (True, 4)])
+def test_repeated_guard_points_to_the_new_body(repo, prepend, line):
+    path = "src/sky.py"
+    outer = "if clear:\n    if dry:\n        if bright:\n"
+    existing = "            if ready:\n                pack()\n                leave()\n"
+    commit(repo, {path: outer + existing})
+    edited = existing.replace("ready:", "ready:  # daytime")
+    added = "            if ready:\n                walk()\n"
+    branch(repo, {path: outer + (added + edited if prepend else edited + added)})
+    lead, = ready(repo)["leftovers"]
+    assert (lead["kind"], lead["line"]) == ("deep-branch", line)
+    assert f"1, 2, 3, {line}" in lead["text"]
+
+
+def test_wrapped_siblings_report_both_paths_at_the_same_line(repo):
+    path = "src/sky.py"
+    pair = "if a:\n    if b:\n        if c:\n            read()\n        if d:\n            store()\n"
+    commit(repo, {path: pair})
+    branch(repo, {path: "if ready:\n" + "".join("    " + line for line in pair.splitlines(keepends=True))})
+    leads = [item for item in ready(repo)["leftovers"] if item["kind"] == "deep-branch"]
+    assert [item["line"] for item in leads] == [1, 1]
+    assert {item["text"].split(".")[0] for item in leads} == {"Lines 1, 2, 3, 4", "Lines 1, 2, 3, 6"}
+
+
 def test_the_branch_itself(repo):
     branch(repo, {"src/app.py": "# As requested\ndef load(path):\n    return path\n", "src/big.py": "".join(f"value_{n} = {n}\n" for n in range(500))})
     git(repo, "switch", "-q", "main")

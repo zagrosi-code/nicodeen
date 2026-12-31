@@ -1,13 +1,14 @@
-"""Find debug output, stand-ins for work nobody did, invented data and errors hidden without a word."""
+"""Find debug output, stand-ins, invented data, hidden errors and deeply nested decisions."""
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import PurePosixPath
 
 from . import integrity as _integrity
-from .changed_file import HASH, PYTHON, SLASH, Changed, Finding, family
+from .changed_file import HASH, LEXERS, MAX_LINE, PYTHON, SLASH, Changed, Finding, family
 
 _DATA = r"(?:data|implementation|users?|orders?|products?|items?|customers?|records?)"
 FAKE = re.compile(
@@ -67,6 +68,100 @@ BASE = re.compile(r"Base|Abstract|Interface|Protocol|Mixin|Null|Stub|Fake|Mock|\
 CLASS = re.compile(r"^\s*(?:(?:export|default|public|private|protected|internal|static|final|sealed|open|abstract|partial)\s+)*class\s+(\w+)")
 EXTENDS = re.compile(r"^\s*(?:(?:export|default|public|private|protected|internal|static|final|sealed|open|abstract|partial)\s+)*class\s+\w+\s*"
                      r"(?:\(([^)]*)\)|(?:<[^{>]*>)?\s*(?:<|extends|implements|:)\s*([^{\n]*))", re.MULTILINE)
+
+
+BRANCH_DEPTH = 4
+PYTHON_DECISION = re.compile(r"(?:if|elif|while|(?:async\s+)?for)\b.*:")
+SCRIPT_DECISION = re.compile(r"(?:(?:}\s*)?else\s+if|if|while|for(?:\s+await)?)\s*\(")
+# Match literals and comments before ordinary words and punctuation. Only the literal values distinguish siblings.
+HEADER_TOKENS = {kind: re.compile(LEXERS[kind].pattern + r"|\w+|\S", re.DOTALL) for kind in ("python", "script")}
+Header = tuple[str, ...]
+
+
+def _header_key(file: Changed, line: str) -> Header:
+    tokens = HEADER_TOKENS["python" if file.suffix in PYTHON else "script"]
+    return tuple(token[0] for token in tokens.finditer(line) if token.lastgroup != "note")
+
+
+def _script_decision(code: str) -> bool:
+    """The brace must follow the condition itself. A callback in an unbraced body opens a different scope."""
+    if not code.endswith("{") or not (start := SCRIPT_DECISION.match(code)):
+        return False
+    depth = 1
+    for index in range(start.end(), len(code)):
+        depth += (code[index] == "(") - (code[index] == ")")
+        if not depth:
+            return code[index + 1:].strip() == "{"
+    return False
+
+
+def _deep_paths(file: Changed) -> Iterator[tuple[tuple[int, ...], tuple[Header, ...]]]:
+    """Track consecutive decision headers by indentation. A sibling replaces its predecessor, even on a closing brace."""
+    parents: list[tuple[int, tuple[int, ...]]] = []
+    decision = PYTHON_DECISION.fullmatch if file.suffix in PYTHON else _script_decision
+    for number in range(1, len(file.lines) + 1):
+        line = file.bare(number).rstrip()
+        if not line:
+            continue
+        code = line.lstrip()
+        indent = len(line) - len(code)
+        while parents and parents[-1][0] >= indent:
+            parents.pop()
+        path = ()
+        if decision(code):
+            outer = parents[-1][1] if parents else ()
+            path = outer + (number,) if len(outer) < BRANCH_DEPTH else outer
+        parents.append((indent, path))
+        if len(path) == BRANCH_DEPTH and path[-1] == number:
+            yield path, tuple(_header_key(file, file.line(n)) for n in path)
+
+
+def _branch_lead(file: Changed, path: tuple[int, ...], added: set[int], removed: set[Header]) -> Finding:
+    # Prefer a new wrapper over the lines it reindented. A moved guard can itself be the new fourth decision.
+    anchor = next((n for n in reversed(path) if n in added and _header_key(file, file.line(n)) not in removed), path[-1])
+    lines = ", ".join(map(str, path))
+    return Finding("deep-branch", file.path, anchor,
+                   f"Lines {lines}. Test the inner result and what stays unchanged when an earlier condition fails.")
+
+
+def _occurrence_edit(file: Changed, line: int, added: set[int]) -> tuple[bool, bool]:
+    """Git may align an inserted guard with an old one. Prefer the new body, then the new header."""
+    body = next((n for n in range(line + 1, len(file.lines) + 1) if file.bare(n).strip()), None)
+    return body in added, line in added
+
+
+def deep_branches(files: list[Changed]) -> Iterator[Finding]:
+    """Match complete paths in their original file first, then cancel moves between files one for one."""
+    missing = Counter()
+    candidates = []
+    for file in files:
+        if file.test or family(file.suffix) not in {".py", ".js"} or (file.unread and file.status != "D"):
+            continue
+        # For a deletion the diff already contains the old file and there is no current text.
+        old_lines = file.removed if file.status == "D" else file.before.split("\n")
+        before = Changed(file.path, file.status, old_lines, [], [], "")
+        previous = Counter(key for _, key in _deep_paths(before))
+        paths = list(_deep_paths(file))
+        current = Counter(key for _, key in paths)
+        missing.update(previous - current)
+        fresh = current - previous
+        if not fresh:
+            continue
+        added = set(file.added)
+        removed = {_header_key(file, line) for line in file.removed if len(line) <= MAX_LINE}
+        # Keep the original limit of one lead per added fourth-level header, even when several paths share a key.
+        fresh &= Counter(key for path, key in paths if path[-1] in added)
+        if any(current[key] > 1 for key in fresh):
+            paths.sort(key=lambda item: _occurrence_edit(file, item[0][-1], added), reverse=True)
+        for path, key in paths:
+            if fresh[key]:
+                fresh[key] -= 1
+                candidates.append((key, _branch_lead(file, path, added, removed)))
+    for key, lead in candidates:
+        if missing[key]:
+            missing[key] -= 1
+        else:
+            yield lead
 
 
 def debug_output(file: Changed, whole: bool) -> Iterator[Finding]:
