@@ -43,6 +43,153 @@ def shown(repo, *args):
     return run.stdout
 
 
+FORECAST = """\
+def pick(stations):
+    for station in stations:
+        if station.open:
+            for day in station.days:
+                if day.sunny:
+                    return day
+"""
+
+
+def test_nested_decisions_point_to_the_changed_path(forge, repo):
+    path = "src/forecast.py"
+    commit(repo, {path: FORECAST.replace("if day.sunny:\n                    ", "")})
+    write(repo, {path: FORECAST})
+    report = forge.leftovers.scan(repo)
+    assert report["success"] and report["counts"] == {"deep-branch": 1}
+    lead, = report["findings"]
+    assert (lead["path"], lead["line"]) == (path, 5)
+    assert "2, 3, 4, 5" in lead["text"] and "sunny" not in lead["text"]
+    pretty = shown(repo)
+    assert "src/forecast.py:5" in pretty and "2, 3, 4, 5" in pretty and "sunny" not in pretty
+
+
+def test_wrapping_an_existing_path_points_at_the_new_condition(forge, repo):
+    path = "src/forecast.py"
+    before = FORECAST.replace("        if station.open:\n", "").replace("\n            ", "\n        ")
+    commit(repo, {path: before})
+    assert leads(forge, repo, {path: FORECAST}) == [("deep-branch", path, 3)]
+
+
+def test_newly_deep_guard(forge, repo):
+    path = "src/sky.py"
+    before = "if clear:\n    if dry:\n        if warm:\n            wait()\n        if light:\n            walk()\n"
+    commit(repo, {path: before})
+    write(repo, {path: before.replace("        if light:\n            walk()", "            if light:\n                walk()")})
+    lead, = forge.leftovers.scan(repo)["findings"]
+    assert (lead["kind"], lead["line"]) == ("deep-branch", 5)
+    assert "1, 2, 3, 5" in lead["text"]
+
+
+@pytest.mark.parametrize("delete_source", [False, True])
+def test_whole_decision_path_moved_between_modules_stays_quiet(forge, repo, delete_source):
+    origin, target = "src/weather.py", "src/forecast.py"
+    commit(repo, {origin: "import sys\n" + FORECAST, target: "import math\n"})
+    if delete_source:
+        (repo / origin).unlink()
+    else:
+        write(repo, {origin: "import sys\n"})
+    assert leads(forge, repo, {target: "import math\n" + FORECAST}) == []
+
+
+@pytest.mark.parametrize("suffix,prefix,branch,comment,end", [
+    ("py", "if a:\n    if b:\n        if c:\n", '            if hue == "red#1":\n                draw()\n', "  # warm", ""),
+    ("ts", "if (a) {\n  if (b) {\n    if (c) {\n", '      if (hue === "red//1") {\n        draw();\n      }\n', "  // warm", "    }\n  }\n}\n"),
+])
+def test_new_literal_sibling_gets_its_own_line(forge, repo, suffix, prefix, branch, comment, end):
+    path = "src/paint." + suffix
+    commit(repo, {path: prefix + branch + end})
+    edited = branch.replace("\n", comment + "\n", 1)
+    write(repo, {path: prefix + edited + branch.replace("red", "blue") + end})
+    lead, = forge.leftovers.scan(repo)["findings"]
+    line = 4 + branch.count("\n")
+    assert (lead["kind"], lead["line"]) == ("deep-branch", line)
+    assert f"1, 2, 3, {line}" in lead["text"]
+    assert "red" not in lead["text"] and "blue" not in lead["text"]
+
+
+def test_identical_sibling_only_counts_the_added_copy(forge, repo):
+    path = "src/forecast.py"
+    commit(repo, {path: FORECAST})
+    copy = "".join(FORECAST.splitlines(keepends=True)[-2:])
+    assert leads(forge, repo, {path: FORECAST + copy}) == [("deep-branch", path, 7)]
+
+
+def test_old_decisions_stay_quiet_when_only_the_body_changes(forge, repo):
+    path = "src/forecast.py"
+    commit(repo, {path: FORECAST})
+    assert leads(forge, repo, {path: FORECAST.replace("return day", "return day.date")}) == []
+    assert ("deep-branch", path, 5) in leads(forge, repo, {}, whole=True)
+
+
+@pytest.mark.parametrize("suffix", ["js", "ts", "tsx"])
+def test_braced_decisions_count_a_path_once(forge, repo, suffix):
+    path = f"src/sky.{suffix}"
+    source = """\
+for (const sky of skies) {
+  if (sky.clear) {
+    // Wait for sunset.
+    while (stars.length) {
+      if (visible(stars.pop())) {
+        if (awake) {
+          watch();
+        }
+      }
+    }
+  }
+}
+"""
+    assert leads(forge, repo, {path: source}) == [("deep-branch", path, 5)]
+
+
+@pytest.mark.parametrize("suffix,header,comment", [("py", "if day.sunny:", "  # Low cloud"), ("js", "if (sunny) {", "  // Low cloud")])
+def test_deep_branch_ignores_edits_to_comments(forge, repo, suffix, header, comment):
+    path = f"src/sky.{suffix}"
+    source = FORECAST if suffix == "py" else "if (a) {\n  if (b) {\n    if (c) {\n      if (sunny) {\n        watch();\n      }\n    }\n  }\n}\n"
+    noted = source.replace(header, header + comment)
+    commit(repo, {path: source})
+    assert leads(forge, repo, {path: noted}) == []
+    commit(repo, {path: noted})
+    assert leads(forge, repo, {path: noted.replace("Low", "High")}) == []
+    assert leads(forge, repo, {path: source}) == []
+
+
+def test_braced_alternative_names_the_selected_condition(forge, repo):
+    path = "src/cloud.ts"
+    source = """\
+if (fog) {
+  wait();
+} else if (sun) {
+  if (outside) {
+    if (dry) {
+      if (awake) {
+        watch();
+      }
+    }
+  }
+}
+"""
+    write(repo, {path: source})
+    lead, = forge.leftovers.scan(repo)["findings"]
+    assert lead["kind"] == "deep-branch" and "3, 4, 5, 6" in lead["text"]
+
+
+def test_deep_branches_exclude_tests_generated_files_and_strings(forge, repo):
+    files = {"tests/test_weather.py": FORECAST, "dist/weather.py": FORECAST,
+             "src/words.py": 'GUIDE = """\n' + FORECAST + '"""\n'}
+    assert not [lead for lead in leads(forge, repo, files) if lead[0] == "deep-branch"]
+
+
+@pytest.mark.parametrize("callback", ["if (b) {\n    visit(() => {", "if (b) visit(function (item) {"])
+def test_siblings_and_callbacks_do_not_deepen_a_path(forge, repo, callback):
+    end = "  }\n" if "=>" in callback else ""
+    files = {"src/choices.py": "if a:\n    f()\nelif b:\n    g()\nelif c:\n    h()\nelif d:\n    i()\n",
+             "src/garden.ts": "if (a) {\n  " + callback + "\n      if (c) {\n        if (d) {\n          dig();\n        }\n      }\n    });\n" + end + "}\n"}
+    assert leads(forge, repo, files) == []
+
+
 COMMENTS = [
     ("chat-note", ["# As requested, retry three times", "# Now uses the shared client", "x = 1  # Fixed: off by one", "# Moved to utils",
                    "# Per the reviewer's feedback, keep the lock", "# Before this change it returned None", "# UPDATED: new signature",

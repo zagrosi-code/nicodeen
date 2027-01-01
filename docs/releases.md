@@ -1,5 +1,9 @@
 # Releases
 
+## 0.20.1 — show which nested decisions to test
+
+- `leftovers` points to four nested conditions or loops in Python and braced JavaScript or TypeScript. The new `deep-branch` lead lists the line numbers so you can test the inner result and what happens when an earlier check fails. It never blocks a commit.
+
 ## 0.20.0 — follow what an install or a sign-in depends on
 
 - [`packages check --changed`](https://zagrosi-code-nicodeen.docs7.io/packages#look-yourself) names the input that changed and the command that installs from it. It follows variables, arguments and lists across scripts, images, workflows and makefiles. It can spot two scripts swapping arguments, a deleted key that activates a default and a removed override. When it cannot prove the exact value, it names the file to check.
