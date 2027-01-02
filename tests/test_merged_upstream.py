@@ -1273,9 +1273,13 @@ def test_a_git_that_hangs_is_an_answer_too(project, monkeypatch):
 
 def test_a_shallow_clone_reads_its_own_change_too(project):
     project.lands({"src/theirs.py": "value = 1\n"})
-    shutil.rmtree(project.here)
-    project.git("clone", "-q", "--depth", "1", (project.folder / "remote").as_uri(), str(project.here), at=project.folder)
-    project.git("switch", "-q", "-c", "work")
+    project.here = project.folder / "shallow"
+    project.here.mkdir()
+    init_quiet_git(project.here, "-b", "main")
+    project.git("remote", "add", "origin", (project.folder / "remote").as_uri())
+    project.git("fetch", "-q", "--depth", "1", "origin", "main")
+    project.git("switch", "-q", "-c", "work", "origin/main")
+    assert project.git("rev-parse", "--is-shallow-repository") == "true"
     project.setup()
     project.commit({"tests/test_ours.py": OURS})
     project.lands({"tests/test_theirs.py": THEIRS})

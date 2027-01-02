@@ -57,9 +57,9 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" integrity-scan --planning-dir 
 ```
 
 It flags weakened or skipped tests, new suppressions, lowered coverage and raised timeouts since the first
-`implement-setup`. Its `note` says which merged default-branch work it left out. If it could not, or on
-`integrity-no-base`, a rebase or fast-forward, rerun with the saved diff's start as `--base`; any base but setup's
-adds a blocking `base-moved` flag: it skips part of the change.
+`implement-setup`. Its `note` names the default-branch work it left out. If it could not, or on
+`integrity-no-base`, a rebase or fast-forward, rerun with `--base` and the commit the saved diff starts from; any
+but setup's skips part of the change, adding a blocking `base-moved` flag.
 
 Run `leftovers --target-dir "{target_dir}" --base COMMIT` too. Clear what it finds or say why it stays.
 
