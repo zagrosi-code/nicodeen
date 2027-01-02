@@ -275,7 +275,7 @@ def _base(root: Path, planning_dir: Path, explicit: str | None, head: str | None
 
 
 def _saved_bases(root: Path, planning_dir: Path) -> list[str]:
-    """Bases the plan saved, best first: the integrity scan's, moved past upstream work merged or rebased in
+    """Bases the plan saved, best first: the integrity scan's, moved past upstream work that the plan was rebased on
     (skills/implement/references/finish-review.md), then the first setup's HEAD and its start commit."""
     try:
         values: list[Any] = [_integrity._load_record(planning_dir).get("base")]
@@ -457,7 +457,7 @@ def record_map(planning_dir: Path, target_dir: Path, *, base: str | None = None)
     line = _commits(root, [head] if head else [], base_commit, "--first-parent")
     cut = max((index for index, commit in enumerate(line) if commit in by_commit), default=-1)
     own = set(line[:cut + 1]) | set(recorded)
-    tips = [tip for reference in _git_files.DEFAULT_REFS if head and (tip := commit_id(root, reference))
+    tips = [tip for reference in (*_git_files.DEFAULT_REFS, *_git_files.default_branch(root)) if head and (tip := commit_id(root, reference))
             and not is_ancestor(root, head, tip)]
     upstream = set(_commits(root, list(dict.fromkeys(tips)), base_commit)) - own
     ownable = since_base - upstream

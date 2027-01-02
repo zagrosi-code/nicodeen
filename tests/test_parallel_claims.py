@@ -431,6 +431,21 @@ def test_a_reason_holds_for_what_it_was_given_for(runtime, hand_out):
     assert set(worker.report(files=mine)) == both
 
 
+def test_a_reason_for_one_lost_assertion_holds_for_no_later_one(runtime, hand_out):
+    worker, = hand_out("one")
+    worker.build()
+    mine, fewer = (*worker.owns, "tests/test_old.py"), OLD_TEST.replace("    assert add(1, 2) == 3\n", "    pass\n")
+    worker.write(**{"tests/test_old.py": fewer})
+    worker.verify()
+    both = {"outside:tests/test_old.py", "weakened:tests/test_old.py"}
+    assert set(worker.report(files=mine)) == both
+    settle(runtime, worker, *both)
+    assert worker.report(files=mine) == {}
+    worker.write(**{"tests/test_old.py": fewer.replace("    assert add(2, 2) == 4\n", "")})
+    worker.verify()
+    assert set(worker.report(files=mine)) == both
+
+
 def test_a_file_that_every_section_may_write_is_settled_once(runtime, hand_out):
     one, two = hand_out("one", "two")
     for worker in (one, two):

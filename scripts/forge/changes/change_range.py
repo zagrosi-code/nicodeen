@@ -50,10 +50,7 @@ def start_of(root: Path, name: str | None, head: str = "HEAD") -> Start:
     if wanted is None:
         return Start(here, note="No remote branch, main or master is known here, so the commits of this branch were not read: name the one it left with --base.")
     full = wanted if wanted in ("HEAD", "@") else ask("rev-parse", "--symbolic-full-name", wanted) or wanted
-    branch = full.removeprefix("refs/heads/") if full.startswith("refs/heads/") else full.removeprefix("refs/remotes/origin/")
-    copies = [] if branch == full else [ref for ref in dict.fromkeys((
-        ask("rev-parse", "--symbolic-full-name", f"{branch}@{{upstream}}") if full.startswith("refs/heads/") else "",
-        f"refs/remotes/origin/{branch}", f"refs/remotes/upstream/{branch}")) if ref and ref != full and _provenance.commit_id(root, ref)]
+    copies = _git_files.copies(root, full, _git_listing._own(os.environ))
     if copies and _provenance.commit_id(root, full) == here and full == ask("symbolic-ref", "-q", "HEAD"):
         full = copies.pop(0)  # Compared with itself, the branch that is checked out holds no change.
     best, chosen = ask("merge-base", full, here), full

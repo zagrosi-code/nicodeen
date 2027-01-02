@@ -454,7 +454,7 @@ def _verified(data: dict) -> list[str]:
     if scan is not None and "flags" in scan:
         lines.append("- Integrity scan: " + ("clean." if not scan["flags"] else
                                              f"{_plural(len(scan['flags']), 'flag')}, {len(scan['unjustified'])} "
-                                             "unjustified."))
+                                             "unjustified.") + (f" {_summary(scan['note'], data['target'])}" if "note" in scan else ""))
     if records := [entry["record"] for entry in data["findings"] if entry["record"] and not entry["stale"]]:
         counts = {status: sum(item["status"] == status for record in records for item in record["findings"])
                   for status in review_findings.STATUSES}

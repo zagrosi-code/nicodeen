@@ -53,11 +53,12 @@ for a moment before calling it a failure, as `child_process._terminate` does. A 
 state still: a helper outside the group that is slow to reap the child it put there.
 
 ## Place every other section's work before asking what one changed
-paths: scripts/forge/checks/own_change.py, scripts/forge/checks/before_runs.py
-applies_when: telling from Git which commits or files are a section's own
+paths: scripts/forge/checks/own_change.py, scripts/forge/checks/before_runs.py, scripts/forge/changes/merged_upstream.py
+applies_when: telling from Git which commits, files or flags are a section's or a branch's own
 retire_when: commits name the section they belong to
 
 Judging commits one by one, by their records or the files they hold, failed with formatters, squashes,
 records committed apart, sections recorded again and edits of other people. First find where each recorded
 section's files came in, then take what is left, and refuse where one cannot be placed. Reviews find such
-histories one at a time: play random ones whose truth is known, and count the wrong answers.
+histories one at a time: play random ones whose truth is known, and count the wrong answers. Keep lines that
+read the same far apart in them, since Git pairs such lines up within one hunk.

@@ -33,8 +33,8 @@ def matrix(event: str):
                     "compare-screens portable-1")
     # Overnight took nearly six minutes on a runner that hit 30. The three comparisons took ten together.
     for python in ("3.x", "3.11", "3.12"):
-        yield from jobs("ubuntu", python, "shared-1 shared-2 shared-6 shared-7 team runtime platform undo finish questions",
-                        "shared-3 shared-4 aliases portable-2 portable-3 junctions native posix parallel parallel-run parallel-steering",
+        yield from jobs("ubuntu", python, "shared-1 shared-2 shared-6 shared-7 portable-3 team runtime platform undo finish questions",
+                        "shared-3 shared-4 aliases portable-2 junctions native posix parallel parallel-run parallel-steering",
                         "shared-5 portable-1 portable-4 project branches checkouts search", "compare compare-page compare-screens overnight")
 
 
