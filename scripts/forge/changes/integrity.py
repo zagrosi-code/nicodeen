@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from collections.abc import Callable, Collection, Generator
-from contextlib import ExitStack, contextmanager
+from collections.abc import Callable, Collection, Generator, Mapping
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 import hashlib
 import math
@@ -26,13 +26,14 @@ from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
 from . import diffs as _diffs
 from . import git_listing as _git_listing
+from . import merged_upstream as _merged_upstream
 
 RECORD = Path("implementation") / "code_review" / "integrity.json"
 BASE_RULE = "the commit the whole-change diff starts from: on a branch, its merge base with the branch it builds on"
 # A commit object id: SHA-1 or SHA-256.
 COMMIT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
-# The commit the first `implement-setup` recorded and its snapshot tree of uncommitted edits.
-SetupStart = tuple[str | None, str | None]
+# The commit the first `implement-setup` recorded, its snapshot tree of uncommitted edits and the recorded sections' commits.
+SetupStart = tuple[str | None, str | None, list[str]]
 # Setup's snapshot of uncommitted edits to files of every kind, which the rules check reads the change from.
 CHANGE_TREE = "change_tree"
 
@@ -157,7 +158,7 @@ def _refuse(code: str) -> Generator[None, None, None]:
     """Report a file the scan cannot read or write under its refusal code instead of a traceback."""
     try:
         yield
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise IntegrityError(code, str(exc)) from exc
 
 
@@ -280,14 +281,18 @@ def _flag(kind: str, path: str, line: int | None, text: str, blocking: bool = Tr
 
 
 def _identify(flags: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Ids hash kind, path, identity and occurrence: they survive line shifts, and each repeat needs its own reason."""
+    """Ids hash kind, path, identity and occurrence: they survive line shifts, and each repeat needs its own reason.
+    The assertions a file lost are one flag, whose id covers each, so losing another needs a new reason."""
     seen: Counter[tuple[str, str, str]] = Counter()
+    grouped: dict[str | int, list[dict[str, Any]]] = {}
+    for number, flag in enumerate(flags):
+        grouped.setdefault(flag["path"] if flag["kind"] == "assertion-removed" else number, []).append(flag)
     identified = []
-    for flag in flags:
-        identity = (flag["kind"], flag["path"], flag.pop("identity"))
+    for group in grouped.values():
+        identity = (group[0]["kind"], group[0]["path"], "\n".join(flag["identity"] for flag in group))
         seen[identity] += 1
         digest = hashlib.sha256("\0".join((*identity, str(seen[identity]))).encode()).hexdigest()[:12]
-        identified.append({"id": digest, **flag})
+        identified.append({"id": digest, **{key: value for key, value in group[0].items() if key not in {"identity", "marks"}}})
     return identified
 
 
@@ -338,7 +343,7 @@ def _markers(patterns: list[re.Pattern[str]], text: str, following: str | None) 
             _normalized(text) + ("\n" + _normalized(following) if alone else ""))
 
 
-def _new_markers(classes: list[tuple[FileChange, str | None]]) -> list[list[tuple[str, int, str]]]:
+def _new_markers(classes: list[tuple[FileChange, str | None]]) -> list[list[tuple[str, int, str, str]]]:
     """Each file's added marker lines that no removed one pays for. In its own hunk, a removed line with the same
     markers pays, so code beside a marker may change; elsewhere, only a removed line with the same identity."""
     pending: list[tuple[int, str, int, str, str]] = []
@@ -356,12 +361,12 @@ def _new_markers(classes: list[tuple[FileChange, str | None]]) -> list[list[tupl
                     else:
                         pending.append((index, kind, number, text, found[1]))
                 spare[kind].update(identity for _, identity in removed)
-    new: list[list[tuple[str, int, str]]] = [[] for _ in classes]
+    new: list[list[tuple[str, int, str, str]]] = [[] for _ in classes]
     for index, kind, number, text, identity in pending:
         if spare[kind][identity]:
             spare[kind][identity] -= 1
         else:
-            new[index].append((kind, number, text))
+            new[index].append((kind, number, text, identity))
     return new
 
 
@@ -397,7 +402,7 @@ def _lost_tests(change: FileChange, added: set[str]) -> set[int]:
 
 def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter[str], added: set[str]) -> list[dict[str, Any]]:
     """A removed assertion is lost unless the change adds it back anywhere, and not for another test, or rewrites it in its own hunk."""
-    flags, lost = [], []
+    flags = []
     lost_tests = _lost_tests(change, added)
     for hunk in change.hunks:
         gone = []
@@ -410,11 +415,7 @@ def _assertion_flags(change: FileChange, removed_texts: set[str], moved: Counter
         for (_, before), (number, after) in zip(gone, rewrites, strict=False):
             if WEAK_ASSERTION.search(after) and not WEAK_ASSERTION.search(before):
                 flags.append(_flag("assertion-loosened", change.path, number, after))
-        lost.extend(gone[len(rewrites):])
-    if lost:
-        # One flag per file; its id covers every lost assertion, so losing another needs a new reason.
-        flags.append(_flag("assertion-removed", change.path, lost[0][0], lost[0][1],
-                           identity="\n".join(text for _, text in lost)))
+        flags.extend(_flag("assertion-removed", change.path, *line) for line in gone[len(rewrites):])
     return flags
 
 
@@ -480,7 +481,7 @@ def _leaves_suite(old: str, new: str) -> bool:
 
 
 def scan(changes: list[FileChange]) -> list[dict[str, Any]]:
-    """Flags in diff order, then by line and kind within each file; content the change moves is not new."""
+    """Flags in diff order, then by line and kind within each file, one for each lost assertion; content the change moves is not new."""
     classes = [(change, _file_class(change.path)) for change in changes]
     removed_texts: set[str] = set()
     moved: Counter[str] = Counter()
@@ -503,15 +504,15 @@ def scan(changes: list[FileChange]) -> list[dict[str, Any]]:
             found.append(_flag("test-deleted", old_path, None, f"renamed to {change.path}"))
         elif file_class == "test":
             found.extend(_assertion_flags(change, removed_texts, moved, added))
-        found.extend(_flag(kind, change.path, number, text, LINE_KINDS[kind][0]) for kind, number, text in markers)
+        found.extend({**_flag(kind, change.path, number, text, LINE_KINDS[kind][0]), "marks": [about]} for kind, number, text, about in markers)
         if file_class == "config":
             found.extend(_threshold_flags(change))
         flags.extend(sorted(found, key=lambda flag: (flag["line"] or 0, flag["kind"])))
-    return _identify(flags)
+    return flags
 
 
 def scan_diff(text: str) -> list[dict[str, Any]]:
-    return scan(parse_diff(text))
+    return _identify(scan(parse_diff(text)))
 
 
 def _scripts(file: str, text: str, number: int, side: dict[int, str], heading: str, heads: dict[int, str | None]) -> list[tuple[str, list[str], str]]:
@@ -558,7 +559,7 @@ def weakened(text: str, scripts: Collection[str] = ()) -> list[dict[str, Any]]:
     changes = parse_diff(text)
     named = {name for change in changes for hunk in change.hunks for _, line in hunk.removed for name in _declared(line)}
     files = {change.path: change for change in changes}
-    return [*(flag for flag in scan(changes) if flag["blocking"] and not (
+    return [*(flag for flag in _identify(scan(changes)) if flag["blocking"] and not (
                 flag["kind"] == "test-skip" and _adds_test(files[flag["path"]], flag["line"], named)
                 or flag["kind"] in ("test-deleted", "test-emptied") and flag["path"] in files and not _held_test(files[flag["path"]]))),
             *(flag for change in changes for flag in _script_flags(change, scripts))]
@@ -583,14 +584,19 @@ def _adds_test(change: FileChange, number: int, named: set[str]) -> bool:
     hunk = next((hunk for hunk in change.hunks if any(line == number for line, _ in hunk.added)), None)
     if hunk is None or any(_declared(line) for _, line in hunk.removed):
         return False
-    added = dict(hunk.added)
-    indent = _indent(added[number])
-    names = _declared(added[number])
-    step = 1 if MARKER.match(added[number]) else -1  # A decorator stands above its test, a call in the body below its head.
-    while not names and (number := number + step) in added:
-        if step > 0 or _indent(added[number]) < indent:
-            names = _declared(added[number])
-    return bool(names) and not named.intersection(names)
+    return bool(names := _test_at(dict(hunk.added), number)) and not named.intersection(names)
+
+
+def _test_at(lines: Mapping[int, str], number: int) -> list[str]:
+    """The name of the test that a marker on this line is about, as far as these lines tell. A comment may stand above it or in it."""
+    marker = lines.get(number, "")
+    below = next(line for line in range(number, number + len(lines) + 1) if not COMMENT.match(lines.get(line, "")))
+    names = _declared(marker) or (_test_at(lines, below) if below > number else [])
+    step = 1 if MARKER.match(marker) else -1  # A decorator stands above its test, a call in the body below its head.
+    while not names and (number := number + step) in lines:
+        if step > 0 or _indent(lines[number]) < _indent(marker):
+            names = _declared(lines[number])
+    return names
 
 
 def _git(target_dir: Path, *args: str, env: dict[str, str] | None = None,
@@ -659,8 +665,8 @@ def _size(path: Path) -> float:
 
 
 @contextmanager
-def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *, kept: bool, every_file: bool = False,
-                   max_file_bytes: int | None = None) -> Generator[dict[str, str], None, None]:
+def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *, kept: bool, every_file: bool = False, max_file_bytes: int | None = None,
+                   env: Mapping[str, str] = os.environ) -> Generator[dict[str, str], None, None]:
     """Git's environment over a scratch copy of the index that reads hidden entries again and holds the untracked
     files Git does not ignore: the code, test and config files the scan reads, or with `every_file` all of them, each at
     most `max_file_bytes` when given. The real index stays untouched. Their content is `kept` in the repository, or they are
@@ -677,11 +683,8 @@ def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *, kept: bool, e
                  and (max_file_bytes is None or _size(target_dir / os.fsdecode(name)) <= max_file_bytes)]
     with ExitStack() as stack:
         with _refuse("integrity-git-failed"):
-            revealed = stack.enter_context(_diffs.revealed_index(target_dir))
-        # Pairing works per hunk, so neither `GIT_DIFF_OPTS` nor `diff.interHunkContext` may widen or merge them.
-        env = {key: value for key, value in revealed.items() if key != "GIT_DIFF_OPTS"}
-        if not kept:
-            with _refuse("integrity-git-failed"):
+            env = stack.enter_context(_diffs.revealed_index(target_dir, env))
+            if not kept:
                 env = stack.enter_context(_diffs.writing_elsewhere(target_dir, env))
         if untracked:
             _checked(_git(target_dir, "--literal-pathspecs", "-c", "core.splitIndex=false", "add",
@@ -690,17 +693,19 @@ def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *, kept: bool, e
         yield env
 
 
-def collect_changes(target_dir: Path, base: str, excluded: tuple[str, ...] = (), *, every_file: bool = False,
-                    max_file_bytes: int | None = None) -> list[FileChange]:
-    """Changes from base, a commit or setup's snapshot tree, to the working tree; untracked files Git does not ignore
+def collect_changes(target_dir: Path, base: str, excluded: tuple[str, ...] = (), *, every_file: bool = False, max_file_bytes: int | None = None,
+                    env: Mapping[str, str] = os.environ, end: str | None = None) -> list[FileChange]:
+    """Changes from base, a commit or a tree that `env` lets Git read, to `end` or the working tree; untracked files Git does not ignore
     count as added: those the scan reads, or with `every_file` all of them, but none under `excluded`, whose tracked
     files callers leave out. Git diffs a file over `max_file_bytes` as binary, so it keeps its path but no lines."""
     limit = ("-c", f"core.bigFileThreshold={max_file_bytes}") if max_file_bytes is not None else ()
+    # Pairing works per hunk, so neither `GIT_DIFF_OPTS` nor `diff.interHunkContext` may widen or merge them.
+    env = {key: value for key, value in env.items() if key != "GIT_DIFF_OPTS"}
     # Files that are there by name let rename detection pair those moved without `git add`.
-    with _scratch_index(target_dir, excluded, kept=False, every_file=every_file) as env:
+    with nullcontext(env) if end else _scratch_index(target_dir, excluded, kept=False, every_file=every_file, env=env) as env:
         diff = _checked(_git(target_dir, *limit, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=1",
                              "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/",
-                             "--submodule=short", "--relative", base, "--", env=env), "diff the change")
+                             "--submodule=short", "--relative", base, *([end] if end else []), "--", env=env), "diff the change")
     return parse_diff(diff.stdout.decode("utf-8", "replace"))
 
 
@@ -750,17 +755,18 @@ def _load_record(planning_dir: Path) -> dict[str, Any]:
 
 
 def _setup_start(planning_dir: Path, every_file: bool = False) -> SetupStart:
-    """The commit the first `implement-setup` recorded, and its snapshot of uncommitted edits, when it recorded them:
-    of the files the scan reads, or with `every_file` of all files, which a run set up before that snapshot lacks."""
-    from ..implement.state import load_implementation_config
+    """The commit the first `implement-setup` recorded, its snapshot of uncommitted edits, when it recorded them, and the recorded
+    sections' commits. The snapshot has the files the scan reads, or with `every_file` all of them, which an older run may lack."""
+    from ..implement.state import implementation_evidence_by_section, load_implementation_config
 
     with _refuse("integrity-invalid-config"):
         config = load_implementation_config(planning_dir)
+        commits = [str(record.get("commit")) for record in implementation_evidence_by_section(planning_dir).values() if isinstance(record, dict)]
     key = CHANGE_TREE if every_file and config.get(CHANGE_TREE) is not None else "base_tree"
     base, tree = config.get("base_commit"), config.get(key)
     if tree is not None and not (isinstance(tree, str) and COMMIT_ID.fullmatch(tree)):
         raise IntegrityError("integrity-invalid-config", f"The implementation config's {key} is not an object id.")
-    return (base if isinstance(base, str) and base else None), tree
+    return base if isinstance(base, str) and base else None, tree, [name for name in commits if re.fullmatch("[0-9a-fA-F]{7,64}", name)]
 
 
 def hidden_checks(target_dir: Path, excluded: tuple[str, ...] = ()) -> list[tuple[str, str, str]]:
@@ -773,7 +779,7 @@ def hidden_checks(target_dir: Path, excluded: tuple[str, ...] = ()) -> list[tupl
 def _start(target_dir: Path, setup: SetupStart, base: str) -> tuple[str, list[dict[str, Any]]]:
     """What the change is read from: setup's snapshot of uncommitted edits when the base is setup's commit and the
     snapshot survives, else the base. Another base than setup's, or a lost snapshot, adds a flag."""
-    setup_base, tree = setup
+    setup_base, tree, _ = setup
     if setup_base is not None and base != setup_base:
         return base, [_flag("base-moved", ".", None, f"Scan base moved from {setup_base[:12]} to {base[:12]}",
                             identity=f"{setup_base} {base}")]
@@ -785,27 +791,28 @@ def _start(target_dir: Path, setup: SetupStart, base: str) -> tuple[str, list[di
     return base, []
 
 
-def _flags(planning_dir: Path, target_dir: Path, setup: SetupStart, base: str) -> list[dict[str, Any]]:
-    """Scanning from another commit than setup's, or without its snapshot, leaves part of the change unscanned or
-    counts earlier edits as new, so either needs a reason too; so does a test or config file Git skips reading."""
+def _flags(planning_dir: Path, target_dir: Path, setup: SetupStart, base: str) -> tuple[list[dict[str, Any]], str | None]:
+    """The flags, and a line on those left out as the default branch's. Scanning from another commit than setup's, or without its
+    snapshot, leaves part of the change unscanned or counts earlier edits as new. Either needs a reason; so does a file Git skips."""
     excluded = _excluded(planning_dir, target_dir)
     source, flags = _start(target_dir, setup, base)
     with _refuse("integrity-git-failed"):
         hidden = hidden_checks(target_dir, excluded)
+        own, note = _merged_upstream.own(target_dir, base, source, setup[2], lambda start, env, end=None: scan([
+            change for change in collect_changes(target_dir, start, excluded, env=env, end=end) if not change.path.startswith(excluded)]), _test_at)
     flags.extend(_flag("hidden-index-state", path, None, f"Git skips reading this {flag} file until you run: {command}",
                        identity=flag) for path, flag, command in hidden)
-    return _identify(flags) + scan([change for change in collect_changes(target_dir, source, excluded)
-                                    if not change.path.startswith(excluded)])
+    return _identify(flags + own), note
 
 
-def _report(planning_dir: Path, base: str, flags: list[dict[str, Any]], record: dict[str, Any]) -> dict[str, Any]:
+def _report(planning_dir: Path, base: str, flags: list[dict[str, Any]], note: str | None, record: dict[str, Any]) -> dict[str, Any]:
     reasons = record["justifications"]
     for flag in flags:
         if flag["id"] in reasons:
             flag["justification"] = reasons[flag["id"]]["reason"]
     unjustified = [flag["id"] for flag in flags if flag["blocking"] and "justification" not in flag]
     payload: dict[str, Any] = {"success": not unjustified, "base": base, "record": str(planning_dir / RECORD),
-                               "flags": flags, "unjustified": unjustified}
+                               "flags": flags, "unjustified": unjustified, **({"note": note} if note else {})}
     if unjustified:
         payload["next_action"] = ("Revert each unjustified loosening, or record why it is right with integrity-scan "
                                   "--planning-dir PLANNING_DIR --justify ID REASON.")
@@ -825,19 +832,19 @@ def _recorded_base(planning_dir: Path, target_dir: Path,
     return record, setup, _resolve_base(target_dir, base)
 
 
-def current_change(planning_dir: Path, target_dir: Path,
-                   max_file_bytes: int) -> tuple[str, list[FileChange]] | None:
-    """The scan's base and the change of files of every kind outside the plan's records, read from setup's every-file
-    snapshot, a file over `max_file_bytes` without lines; None when no base was ever recorded. Raises IntegrityError
-    when Git cannot read the change."""
+def current_change(planning_dir: Path, target_dir: Path, max_file_bytes: int) -> tuple[str, list[FileChange], str | None] | None:
+    """The scan's base, the change of files of every kind outside the plan's records, read from setup's every-file snapshot, a file
+    over `max_file_bytes` without lines, and why merged work of the default branch is still in it; None when no base was ever
+    recorded. Raises IntegrityError when Git cannot read the change."""
     if (recorded := _recorded_base(planning_dir, target_dir, every_file=True)) is None:
         return None
     _, setup, base = recorded
     source, _ = _start(target_dir, setup, base)
     excluded = _excluded(planning_dir, target_dir)
-    changes = collect_changes(target_dir, source, excluded, every_file=True, max_file_bytes=max_file_bytes)
-    return base, [kept for change in changes
-                  if (kept := outside(change, lambda path: path.startswith(excluded))) is not None]
+    with _refuse("integrity-git-failed"):
+        changes, note = _merged_upstream.own(target_dir, base, source, setup[2], lambda start, env: collect_changes(
+            target_dir, start, excluded, every_file=True, max_file_bytes=max_file_bytes, env=env))
+    return base, [kept for change in changes if (kept := outside(change, lambda path: path.startswith(excluded))) is not None], note
 
 
 def postflight_report(planning_dir: Path, target_dir: Path) -> dict[str, Any] | None:
@@ -846,7 +853,7 @@ def postflight_report(planning_dir: Path, target_dir: Path) -> dict[str, Any] | 
         if (recorded := _recorded_base(planning_dir, target_dir)) is None:
             return None
         record, setup, base = recorded
-        return _report(planning_dir, base, _flags(planning_dir, target_dir, setup, base), record)
+        return _report(planning_dir, base, *_flags(planning_dir, target_dir, setup, base), record)
     except IntegrityError as exc:
         return {"success": False, "error_code": exc.code, "error": str(exc)}
 
@@ -871,7 +878,7 @@ def integrity_scan(args: argparse.Namespace) -> int:
                 raise IntegrityError("integrity-no-base", f"No base commit is recorded for this plan; pass --base with "
                                                           f"{BASE_RULE}.")
             base = _resolve_base(target_dir, base)
-            flags = _flags(planning_dir, target_dir, setup, base)
+            flags, note = _flags(planning_dir, target_dir, setup, base)
             by_id = {flag["id"]: flag for flag in flags}
             for flag_id, reason in args.justify:
                 if flag_id not in by_id:
@@ -889,5 +896,5 @@ def integrity_scan(args: argparse.Namespace) -> int:
                     _storage.write_json(planning_dir / RECORD, record)
     except IntegrityError as exc:
         return _output.print_json({"success": False, "error_code": exc.code, "error": str(exc)}, 1)
-    payload = _report(planning_dir, base, flags, record)
+    payload = _report(planning_dir, base, flags, note, record)
     return _output.print_json(payload, 0 if payload["success"] else 1)

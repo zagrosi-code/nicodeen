@@ -84,8 +84,8 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" rules select --planning-dir "{
 - `--touched` names a file, and repeats. A folder selects every rule that could match a file under it, unless an
   exclude covers the folder, as `!src`, `!src/**` or `!**/*` cover `src`.
 - `--stage plan` adds every section's owned files. `--stage finish` adds the change since implement setup, or
-  since the base `integrity-scan --base` saved: renames count on both sides and untracked files count, but not
-  edits made before setup, changes inside submodules, the lessons store or the plan's own files. Without a
+  since the base `integrity-scan --base` saved: both sides of renames and untracked files count, but not earlier
+  edits, work merged from the default branch, changes inside submodules, lessons or the plan's files. Without a
   readable change, Finish uses the owned files and warns.
 - A scoped rule matches when one of its paths covers a touched file and no `!` path does.
 - An unscoped rule, such as an ADR without `paths:`, matches when two of its title words, or its only one, are

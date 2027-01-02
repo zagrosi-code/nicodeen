@@ -319,7 +319,7 @@ def test_record_map_splits_a_commit_two_sections_share(forge, history):
     assert hunks(document, "section-01-parse", "src/app.py")[-1] == hunks(document, "section-02-render", "src/app.py")[-1]
 
 
-@pytest.mark.parametrize("upstream", ["refs/heads/main", "refs/remotes/origin/main"])
+@pytest.mark.parametrize("upstream", ["refs/heads/main", "refs/remotes/origin/main", "refs/remotes/upstream/main"])
 def test_record_map_skips_base_and_merged_upstream_lines(forge, history, upstream):
     repo, planning, base = history
     render = git(repo, "rev-parse", "HEAD")

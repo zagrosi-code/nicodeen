@@ -141,7 +141,7 @@ def hidden_paths(repo: Path) -> list[tuple[str, str]]:
 
 
 @contextmanager
-def revealed_index(repo: Path) -> Iterator[dict[str, str]]:
+def revealed_index(repo: Path, env: Mapping[str, str] = os.environ) -> Iterator[dict[str, str]]:
     """Git's environment over a scratch copy of the index whose hidden entries are cleared, so Git reads those files
     again; the real index keeps its flags."""
     hidden = _hidden(repo)
@@ -150,7 +150,7 @@ def revealed_index(repo: Path) -> Iterator[dict[str, str]]:
         copy = Path(scratch) / "index"
         if index.is_file():
             shutil.copy2(index, copy)  # Its timestamp keeps Git's recheck of same-second edits.
-        env = {**os.environ, "GIT_INDEX_FILE": str(copy)}
+        env = {**env, "GIT_INDEX_FILE": str(copy)}
         for flag in ("assume-unchanged", "skip-worktree"):
             # One `update-index` call applies only its first flag option.
             if names := [name for name, kind in hidden if kind == flag]:
@@ -163,7 +163,7 @@ def revealed_index(repo: Path) -> Iterator[dict[str, str]]:
 def writing_elsewhere(repo: Path, env: Mapping[str, str]) -> Iterator[dict[str, str]]:
     """This environment for a comparison whose result nobody needs in the repository: what Git writes on the way goes to a
     temporary folder. A sandbox can hold Git's own folder read-only, as Codex's does."""
-    objects = os.path.join(repo, os.fsdecode(_git(repo, "rev-parse", "--git-path", "objects").removesuffix(b"\n")))
+    objects = os.path.join(repo, os.fsdecode(_git(repo, "rev-parse", "--git-path", "objects", env={**env}).removesuffix(b"\n")))
     if os.pathsep in objects or objects.startswith('"'):
         objects = '"' + objects.replace("\\", "\\\\").replace('"', '\\"') + '"'  # As Git takes such a path in a list.
     known = filter(None, (objects, env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")))

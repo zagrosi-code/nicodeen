@@ -90,9 +90,9 @@ def _titles(sections: list[Path]) -> str:
     return "\n".join(titles)
 
 
-def _change(planning_dir: Path, target_dir: Path) -> tuple[str, list[FileChange]] | str:
-    """The scan's base and the change; without a recorded base or a Git work tree, the warning that owned files
-    stand in for it."""
+def _change(planning_dir: Path, target_dir: Path) -> tuple[str, list[FileChange], str | None] | str:
+    """The scan's base, the change and a warning on what is not the branch's own in it; without a recorded base or a Git work
+    tree, the warning that owned files stand in for it."""
     from ..changes import integrity as _integrity
 
     try:
@@ -130,6 +130,7 @@ def scope(planning_dir: Path | None, target_dir: Path, stage: str | None, text: 
             result.base, result.changes = change[0], [kept for item in change[1] if not item.gitlink
                                                       and (kept := outside(item, uncounted)) is not None]
             found.update(path for item in result.changes for path in (item.path, item.old_path) if path)
+            result.warnings += filter(None, change[2:])
         else:
             found.update(_owned(result.sections))
             if change is not None:

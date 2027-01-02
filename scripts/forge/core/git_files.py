@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 from . import answer_time
@@ -20,8 +22,9 @@ def checkout(folder: Path) -> Path | None:
     return next((root for root in (folder, *folder.parents) if os.path.lexists(root / ".git")), None)
 
 
-def git_result(target: Path, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["git", *args], cwd=target, input=data, capture_output=True,
+def git_result(target: Path, *args: str, data: bytes | None = None,
+               env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", *args], cwd=target, input=data, capture_output=True, env=env,
                           timeout=answer_time.left(GIT_TIMEOUT_SECONDS), check=False)
 
 
@@ -31,9 +34,9 @@ def _answer(result: subprocess.CompletedProcess[bytes], command: str) -> bytes:
     return result.stdout
 
 
-def git_text(target: Path, *args: str, data: bytes | None = None) -> str:
+def git_text(target: Path, *args: str, data: bytes | None = None, env: Mapping[str, str] | None = None) -> str:
     """What Git answers as text, or a ValueError with what it says is wrong."""
-    return _answer(git_result(target, *args, data=data), args[0]).decode().strip()
+    return _answer(git_result(target, *args, data=data, env=env), args[0]).decode().strip()
 
 
 def git_output(target: Path, *args: str) -> bytes:
@@ -68,7 +71,33 @@ def blob_id(data: bytes, like: str) -> str:
     return named.hexdigest()
 
 
-def first_ref(target: Path, refs) -> str | None:
+def _looked_up(target: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
+    """What Git knows a name as, empty if it does not; a ValueError if it gives no answer in time."""
+    try:
+        return git_result(target, "rev-parse", *args, env=env).stdout.decode().strip()
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def first_ref(target: Path, refs, env: Mapping[str, str] | None = None) -> str | None:
     """The first of refs that names a commit."""
-    return next((ref for ref in refs if git_result(target, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}").returncode == 0),
-                None)
+    return next((ref for ref in refs if _looked_up(target, "--verify", "-q", f"{ref}^{{commit}}", env=env)), None)
+
+
+def copies(target: Path, full: str, env: Mapping[str, str] | None = None) -> list[str]:
+    """The other refs for the branch that a full one names: what it follows, then those of its name at the usual remotes."""
+    branch = re.sub("^refs/(?:heads|remotes/origin)/", "", full)
+    if branch == full:
+        return []
+    followed = _looked_up(target, "--symbolic-full-name", f"{branch}@{{upstream}}", env=env) if full.startswith("refs/heads/") else ""
+    return [ref for ref in dict.fromkeys((followed, f"refs/remotes/origin/{branch}", f"refs/remotes/upstream/{branch}"))
+            if ref not in ("", full) and first_ref(target, [ref], env)]
+
+
+def default_branch(target: Path) -> list[str]:
+    """The refs of the default branch at its remotes or, without any, the one here."""
+    if (found := first_ref(target, DEFAULT_REFS)) is None:
+        return []
+    full = _looked_up(target, "--symbolic-full-name", found) or found
+    refs = [full, *copies(target, full)]
+    return [ref for ref in refs if ref.startswith("refs/remotes/")] or refs

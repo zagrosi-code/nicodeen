@@ -1,5 +1,14 @@
 # Releases
 
+## 0.20.2 — the check for weakened tests reads your branch only
+
+- After you merge `main` into your branch, `integrity-scan` and a plan’s last check no longer flag the tests that other pull requests skipped, loosened or deleted. On 92 branches from nicodeen’s own history, 1,186 flags became 276, and every flag that a branch’s own commits made is still among them.
+- What your plan already landed in `main` still counts, also where `main` has moved or reworded it since. So does `main`’s work after a rebase, a fast-forward or a push to `main`, since it then looks like your own.
+- The scan and the review packet say in one line what was left out: how many merges and flags, and up to which commit of `main`. With a Git older than 2.43 nothing is left out, and the line says so.
+- A check that `main` added or put right is now flagged when your branch weakens it again or loses it while settling a conflict.
+- The [rules check](rules.md#selecting-rules) at the end of a plan no longer asks about files that only `main` changed.
+- In a fork, `provenance-record` no longer gives a plan’s sections what you merged from `upstream/main`.
+
 ## 0.20.1 — show which nested decisions to test
 
 - `leftovers` points to four nested conditions or loops in Python and braced JavaScript or TypeScript. The new `deep-branch` lead lists the line numbers so you can test the inner result and what happens when an earlier check fails. It never blocks a commit.
